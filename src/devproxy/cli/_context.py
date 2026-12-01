@@ -7,7 +7,9 @@ call time through `_shared` (tests patch `_shared`).
 
 from __future__ import annotations
 
+import os
 from dataclasses import replace
+from pathlib import Path
 
 from devproxy.cli._runtime import EXIT_PRECONDITION
 from devproxy.cli._runtime import EXIT_USAGE
@@ -22,6 +24,39 @@ from devproxy.gateway.caddy import CaddyAdmin
 from devproxy.gateway.caddy import CaddyConfig
 from devproxy.gateway.store import RouteStore
 from devproxy.lifecycle.migrate import load_legacy_storage
+
+EPHEMERAL_ENV_VARS = ("DEVPROXY_CONFIG_DIR", "DEVPROXY_STATE_DIR", "DEVPROXY_DATA_DIR")
+
+
+def ephemeral_environment() -> bool:
+    """True when the DEVPROXY_*_DIR env vars redirect the storage **away from the
+    machine's default directories** (tests, one-off agent runs).
+
+    A redirected tree means a fresh Caddy storage, and a fresh storage makes Caddy
+    mint a **brand-new root CA** (random serial). The machine-wide trust stores
+    (/usr/local/share/ca-certificates, ~/.pki/nssdb) are **not** redirected by these
+    variables -- installing a sandbox's one-off CA there leaves one garbage root per
+    sandbox behind (this actually happened: two agent sessions on one morning left
+    two dead CA files in the system bundle). Machine-wide steps must be refused
+    here; `--allow-ephemeral-trust` is the explicit escape hatch. A value that
+    merely points at the default location is not a redirection and does not trip
+    this check.
+    """
+    from devproxy.core.paths import default_paths
+
+    # The comparison needs the machine's hard defaults: default_paths() itself reads
+    # these env vars, so comparing a redirect against it would always come out equal.
+    default = default_paths(ignore_env=True)
+    redirected = (
+        ("DEVPROXY_CONFIG_DIR", "config_dir"),
+        ("DEVPROXY_STATE_DIR", "state_dir"),
+        ("DEVPROXY_DATA_DIR", "data_dir"),
+    )
+    for var, attr in redirected:
+        value = os.environ.get(var)
+        if value and Path(value).expanduser().resolve() != getattr(default, attr).resolve():
+            return True
+    return False
 
 
 class StorageArchiveError(RuntimeError):

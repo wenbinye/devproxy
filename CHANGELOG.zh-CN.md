@@ -41,6 +41,17 @@
 - **`devproxy ls` 不再打印 `UPSTREAM` 列**：它恒为 `127.0.0.1:<端口>`，也就是紧挨着
   那一列 `PORT` 里的同一个数字。去掉它正好给 PID 列腾出空间，表格不必再被截断。
 
+### 修复
+
+- **`setup` / `trust` 在重定向环境下拒绝执行机器级步骤。** `DEVPROXY_CONFIG_DIR` /
+  `DEVPROXY_STATE_DIR` / `DEVPROXY_DATA_DIR` 这几个环境变量会把存储重定向到临时目录
+  （测试、agent 的一次性运行），而新初始化的 Caddy storage 会签发一棵**全新的根 CA**
+  （序列号随机）—— 机器级信任库却**不会**跟着重定向，于是在那里装 CA 会在
+  `/usr/local/share/ca-certificates` 里留下一份垃圾根证书（真实发生过：某天早晨两个
+  agent 会话给系统信任库留了两份死证书）。现在 `setup` 和 `trust` 会给出可读原因并
+  以退出码 4 拒绝；`--allow-ephemeral-trust` 是显式逃生门。环境变量只是指向默认位置
+  的话不触发该检查。
+
 ## [0.1.1]（2026-10-30）
 
 ### 新增

@@ -135,6 +135,11 @@ def setup(
     domain_suffix: str = typer.Option(None, "--domain-suffix"),
     no_trust: bool = typer.Option(False, "--no-trust", help="Skip CA trust"),
     yes: bool = typer.Option(False, "--yes", help="Non-interactive mode; do not ask"),
+    allow_ephemeral_trust: bool = typer.Option(
+        False,
+        "--allow-ephemeral-trust",
+        help="Allow machine-wide steps even in a redirected (DEVPROXY_*_DIR) environment",
+    ),
     rollback_dir: str = typer.Option(
         None, "--rollback", help="Roll back from the given backup directory"
     ),
@@ -160,6 +165,18 @@ def setup(
     components, elevation_errors = s.track_elevation_errors(components)
 
     plan = s.build_plan(components)
+    # Machine-wide steps (systemd unit, DNS routing, CA trust) belong to the permanent
+    # environment: a redirected DEVPROXY_*_DIR tree gets a one-off CA, and applying the
+    # plan here would leave that garbage behind on the real machine. Same refusal and
+    # escape hatch as trust's.
+    if plan.needs_sudo and s.ephemeral_environment() and not allow_ephemeral_trust:
+        s.err_console.print(
+            "This is an ephemeral devproxy environment (the DEVPROXY_*_DIR env vars "
+            "redirect the storage into a temporary tree); its CA is one-off, and these "
+            "machine-wide steps would leave a garbage CA in the machine's trust store. "
+            "Refusing. Pass --allow-ephemeral-trust if you really mean it."
+        )
+        raise typer.Exit(EXIT_DECLINED)
     s.render_plan(plan)
     # Machine-wide scope disclosure: DNS= and FallbackDNS= change the resolution path of
     # the **whole machine**, which neither fits nor reads well in the table -- print it

@@ -68,3 +68,24 @@ def test_default_state_dir_defaults_under_home(tmp_path, monkeypatch):
     monkeypatch.delenv("DEVPROXY_STATE_DIR", raising=False)
     assert default_state_dir(tmp_path) == tmp_path / ".local" / "state" / "devproxy"
     assert default_state_dir() == Path.home() / ".local" / "state" / "devproxy"
+
+
+def test_default_paths_can_ignore_the_environment(monkeypatch):
+    """ignore_env=True must yield the machine's hard defaults, whatever the
+    DEVPROXY_*_DIR env vars say -- ephemeral-environment detection compares the
+    redirect against exactly those defaults, and comparing against a default that
+    was itself read from the env would make the check a no-op."""
+    monkeypatch.setenv("DEVPROXY_CONFIG_DIR", "/tmp/sandbox/config")
+    monkeypatch.setenv("DEVPROXY_STATE_DIR", "/tmp/sandbox/state")
+    monkeypatch.setenv("DEVPROXY_DATA_DIR", "/tmp/sandbox/data")
+
+    p = default_paths(ignore_env=True)
+    home = Path.home()
+    assert p.config_dir == home / ".config" / "devproxy"
+    assert p.state_dir == home / ".local" / "state" / "devproxy"
+    assert p.data_dir == home / ".local" / "share" / "caddy"
+
+    redirected = default_paths()
+    assert redirected.config_dir == Path("/tmp/sandbox/config"), (
+        "the env-reading default must keep working"
+    )

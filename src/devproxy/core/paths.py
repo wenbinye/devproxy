@@ -127,9 +127,21 @@ def default_state_dir(home: Path | None = None) -> Path:
     return base / ".local" / "state" / "devproxy"
 
 
-def default_paths() -> Paths:
-    """Default paths; an environment variable can override the whole set (for tests and multi-instance scenarios)."""
+def default_paths(*, ignore_env: bool = False) -> Paths:
+    """Default paths; an environment variable can override the whole set (for tests and multi-instance scenarios).
+
+    `ignore_env=True` yields the machine's **hard** defaults no matter what the
+    DEVPROXY_*_DIR env vars say. It exists for the ephemeral-environment check:
+    comparing a redirect against a default that was itself read from the env would
+    make the comparison a no-op.
+    """
     home = Path.home()
+    if ignore_env:
+        return Paths(
+            config_dir=home / ".config" / "devproxy",
+            state_dir=home / ".local" / "state" / "devproxy",
+            data_dir=home / ".local" / "share" / "caddy",
+        )
     config_dir = Path(os.environ.get("DEVPROXY_CONFIG_DIR", home / ".config" / "devproxy"))
     state_dir = default_state_dir(home)
     data_dir = Path(os.environ.get("DEVPROXY_DATA_DIR", home / ".local" / "share" / "caddy"))

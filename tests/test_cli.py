@@ -817,6 +817,38 @@ def test_setup_refuses_migration_without_yes_in_non_interactive(env, monkeypatch
     assert "MINIKUBE_IP" not in platform.services.get("caddy", "")
 
 
+def test_setup_refuses_privileged_steps_in_an_ephemeral_environment(env, monkeypatch, tmp_path):
+    """Same rule as trust, at the setup level: a sandboxed DEVPROXY_*_DIR tree gets a
+    one-off CA, and the machine-wide steps (systemd unit, DNS, CA trust) belong to the
+    permanent environment -- never to a sandbox."""
+    _fake_setup_platform(monkeypatch, tmp_path)
+    monkeypatch.setenv("DEVPROXY_DATA_DIR", str(env / "sandbox-data"))
+
+    applied.clear()
+    monkeypatch.setattr(
+        "devproxy.cli._shared._components",
+        lambda *a, **k: [_FakePrivCert()],
+    )
+    res = CliRunner().invoke(app, ["setup", "--yes"])
+    assert res.exit_code == 4, res.output
+    assert applied == [], "a sandbox run must never run machine-wide setup steps"
+    assert "--allow-ephemeral-trust" in res.output
+
+
+def test_setup_allow_ephemeral_flag_opts_in(env, monkeypatch, tmp_path):
+    _fake_setup_platform(monkeypatch, tmp_path)
+    monkeypatch.setenv("DEVPROXY_DATA_DIR", str(env / "sandbox-data"))
+
+    applied.clear()
+    monkeypatch.setattr(
+        "devproxy.cli._shared._components",
+        lambda *a, **k: [_FakePrivCert()],
+    )
+    res = CliRunner().invoke(app, ["setup", "--yes", "--allow-ephemeral-trust"])
+    assert res.exit_code == 0, res.output
+    assert len(applied) == 1
+
+
 def test_setup_rollback_restores_files(env, monkeypatch, tmp_path):
     platform = _fake_setup_platform(monkeypatch, tmp_path)
     unit, _old = _seed_legacy_unit(platform, tmp_path)
@@ -1298,6 +1330,91 @@ def test_trust_lets_programming_errors_escape(env, monkeypatch):
     monkeypatch.setattr("devproxy.cli._shared.CertComponent", BoomCert)
     with pytest.raises(AttributeError):
         CliRunner().invoke(app, ["trust"], catch_exceptions=False)
+
+
+# ------------------------------- ephemeral environments must not touch machine trust
+# The DEVPROXY_*_DIR env vars redirect config/state/data into a temporary tree (tests,
+# one-off agent runs). A fresh Caddy storage mints a **new root CA** -- installing it
+# into the machine trust store leaves one garbage CA per sandbox behind, and the
+# machine's real CA never needed re-trusting in the first place. On Dec 1 an agent
+# session did exactly this twice (09:26 and 10:02), leaving two dead roots in
+# /usr/local/share/ca-certificates.
+
+
+class _FakePrivCert:
+    """CertComponent double whose plan demands elevation; records apply calls."""
+
+    def __init__(self, *a, **k):
+        pass
+
+    def plan(self):
+        from devproxy.platform.base import Action
+
+        return [
+            Action(
+                description="install the CA root certificate into the system trust store",
+                kind="run",
+                command=["sudo", "tee", "/usr/local/share/ca-certificates/x.crt"],
+                privileged=True,
+            )
+        ]
+
+    def apply(self, actions):
+        applied.append(actions)
+
+    def check(self):
+        from devproxy.platform.base import Status
+
+        return Status(ok=True, detail="trusted")
+
+
+applied: list = []
+
+
+def test_trust_refuses_privileged_actions_in_an_ephemeral_environment(env, monkeypatch):
+    from devproxy.platform.fake import FakePlatform
+
+    _patch_ctx(monkeypatch, env)
+    monkeypatch.setattr("devproxy.cli._shared._platform", lambda: FakePlatform())
+    monkeypatch.setattr("devproxy.cli._shared.CertComponent", _FakePrivCert)
+    monkeypatch.setenv("DEVPROXY_DATA_DIR", str(env / "sandbox-data"))
+
+    applied.clear()
+    res = CliRunner().invoke(app, ["trust", "--yes"])
+    assert res.exit_code == 4, res.output
+    assert applied == [], "a sandbox run must never touch the machine trust store"
+    assert "--allow-ephemeral-trust" in res.output, "the escape hatch must be named"
+
+
+def test_trust_allow_ephemeral_flag_opts_in(env, monkeypatch):
+    from devproxy.platform.fake import FakePlatform
+
+    _patch_ctx(monkeypatch, env)
+    monkeypatch.setattr("devproxy.cli._shared._platform", lambda: FakePlatform())
+    monkeypatch.setattr("devproxy.cli._shared.CertComponent", _FakePrivCert)
+    monkeypatch.setenv("DEVPROXY_DATA_DIR", str(env / "sandbox-data"))
+
+    applied.clear()
+    res = CliRunner().invoke(app, ["trust", "--yes", "--allow-ephemeral-trust"])
+    assert res.exit_code == 0, res.output
+    assert len(applied) == 1
+
+
+def test_trust_without_ephemeral_env_still_applies(env, monkeypatch):
+    from devproxy.platform.fake import FakePlatform
+
+    _patch_ctx(monkeypatch, env)
+    # The `env` fixture itself redirects all three dirs into tmp_path -- clear them to
+    # simulate the machine's permanent environment.
+    for var in ("DEVPROXY_CONFIG_DIR", "DEVPROXY_STATE_DIR", "DEVPROXY_DATA_DIR"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr("devproxy.cli._shared._platform", lambda: FakePlatform())
+    monkeypatch.setattr("devproxy.cli._shared.CertComponent", _FakePrivCert)
+
+    applied.clear()
+    res = CliRunner().invoke(app, ["trust", "--yes"])
+    assert res.exit_code == 0, res.output
+    assert len(applied) == 1, "the permanent environment must behave exactly as before"
 
 
 def test_platform_construction_failure_is_clean_precondition(env, monkeypatch):

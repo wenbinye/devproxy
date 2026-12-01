@@ -5,6 +5,7 @@ from rich.markup import escape
 
 from devproxy.cli import _shared as s
 from devproxy.cli import app
+from devproxy.cli._shared import EXIT_DECLINED
 from devproxy.cli._shared import EXIT_OK
 from devproxy.cli._shared import EXIT_SUDO
 
@@ -19,6 +20,11 @@ def _print_firefox_note(comp) -> None:
 @app.command()
 def trust(
     yes: bool = typer.Option(False, "--yes", help="Non-interactive mode; do not ask"),
+    allow_ephemeral_trust: bool = typer.Option(
+        False,
+        "--allow-ephemeral-trust",
+        help="Allow installing the CA even in a redirected (DEVPROXY_*_DIR) environment",
+    ),
 ) -> None:
     """Install the CA root certificate into the system trust store and the NSS DB."""
     paths, config, _, _ = s.build_context()
@@ -35,6 +41,21 @@ def trust(
         # Even when it is already trusted, Firefox alone may still reject it -- remind anyway
         _print_firefox_note(comp)
         raise typer.Exit(EXIT_OK)
+    if (
+        any(a.privileged for a in actions)
+        and s.ephemeral_environment()
+        and not allow_ephemeral_trust
+    ):
+        # A redirected storage means a one-off CA: a fresh Caddy storage mints a new
+        # root serial, and installing it into the machine-wide trust stores leaves
+        # one garbage CA behind per sandbox. Refuse, and name the escape hatch.
+        s.err_console.print(
+            "This is an ephemeral devproxy environment (the DEVPROXY_*_DIR env vars "
+            "redirect the storage into a temporary tree); its CA is one-off, and "
+            "installing it would leave a garbage CA in the machine's trust store. "
+            "Refusing. Pass --allow-ephemeral-trust if you really mean it."
+        )
+        raise typer.Exit(EXIT_DECLINED)
     # Always go through _shared._interactive() so patching it in tests covers every command
     if any(a.privileged for a in actions) and not yes and not s._interactive():
         s.err_console.print(

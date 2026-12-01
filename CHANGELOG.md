@@ -49,6 +49,18 @@ User-visible changes to devproxy. The format follows
   `127.0.0.1:<port>`, i.e. the same number as the `PORT` column next to it. Dropping it
   makes room for the PID column without truncating the rest of the table.
 
+### Fixed
+
+- **`setup` / `trust` refuse to run machine-wide steps in a redirected environment.** The
+  `DEVPROXY_CONFIG_DIR` / `DEVPROXY_STATE_DIR` / `DEVPROXY_DATA_DIR` env vars redirect the
+  storage into a temporary tree (tests, one-off agent runs), and a fresh Caddy storage
+  mints a **brand-new root CA** (random serial) -- but the machine-wide trust stores are
+  *not* redirected, so installing the CA there left one garbage root per sandbox behind in
+  `/usr/local/share/ca-certificates` (this actually happened: two agent sessions on one
+  morning left two dead CA files in the system bundle). `setup` and `trust` now refuse
+  those steps with a readable reason and exit 4; `--allow-ephemeral-trust` is the explicit
+  escape hatch. A value that merely points at the default location does not trip the check.
+
 ## [0.1.1] - 2026-10-30
 
 ### Added

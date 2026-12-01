@@ -33,6 +33,7 @@ from devproxy.cli._context import _require_caddyfile
 from devproxy.cli._context import _resolve_storage
 from devproxy.cli._context import build_context
 from devproxy.cli._context import ensure_backend_supported
+from devproxy.cli._context import ephemeral_environment
 from devproxy.cli._context import track_elevation_errors
 from devproxy.cli._render import TRUST_HINT_ROUTE
 from devproxy.cli._render import UP_EXAMPLE

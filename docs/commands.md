@@ -169,6 +169,7 @@ devproxy setup --yes                 # non-interactive (required when elevation 
 | `--dns-backend auto\|resolved\|system` | Force the DNS backend (defaults to `config.toml`) |
 | `--domain-suffix <suffix>` | Temporarily override the domain suffix (validated; an invalid value exits 2) |
 | `--no-trust` | Skip CA trust |
+| `--allow-ephemeral-trust` | Allow machine-wide steps even in a redirected (`DEVPROXY_*_DIR`) environment: such an environment gets a one-off CA, and installing it would leave a garbage root in the machine's trust store |
 | `--yes` | Non-interactive mode; do not ask (required in scenarios that need elevation) |
 | `--rollback <directory>` | Roll back from the given backup directory (see [Migration and rollback](migration-and-uninstall.md)) |
 
@@ -197,6 +198,7 @@ devproxy trust --yes
 | Option | Description |
 |---|---|
 | `--yes` | Non-interactive mode; do not ask (required when elevation is needed) |
+| `--allow-ephemeral-trust` | Allow installing even in a redirected (`DEVPROXY_*_DIR`) environment -- such an environment gets a one-off CA, and installing it would leave a garbage root in the machine's trust store |
 
 **When you need to run it**: after the first route is registered (that is when Caddy creates the CA). **Firefox reads neither the NSS DB nor the system trust store** (by default) — you must import the certificate manually or enable `security.enterprise_roots.enabled`; see [DNS and certificates](dns-and-certs.md#certificates-exact-site-blocks-not-wildcards).
 
