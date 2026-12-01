@@ -77,6 +77,21 @@ devproxy down                # stop everything this project declares
 - Routes started manually with `up` are **not** touched by project-mode `down` (only routes declared in this file are stopped).
 - After stopping, one `devproxy up` brings them back.
 
+## prune
+
+Remove **stale route records**: entries whose app process is dead **and** whose port no longer answers -- the records `ls` shows as `⛔ unreachable`. Typical origins: a machine reboot (the route table is persistent, the pids are not), a worker killed with `SIGKILL`, a deleted worktree.
+
+```bash
+devproxy prune          # list stale records, ask, remove the confirmed ones
+devproxy prune --yes    # non-interactive
+devproxy prune --expose # also remove expose routes whose upstream stopped answering
+```
+
+- Routes that look unreachable in `ls` but whose **process is still alive** are kept (an app starting up or stuck is not garbage).
+- **expose** routes are only *reported* by default: their upstream is an external service that may just be paused. `--expose` removes the ones whose upstream stopped answering as well.
+- Removal goes through the route-table transaction: the Caddyfile is re-rendered and reloaded, so the domains disappear from the gateway too. Nothing is killed -- a stale record's process is already gone.
+- Exit codes: `0` when done (also when there is nothing to prune), `4` when declined or run non-interactively without `--yes`.
+
 ## ls / ps
 
 List every registered route (including reachability). The two names are equivalent; `ps` follows docker compose.

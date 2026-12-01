@@ -27,6 +27,16 @@ User-visible changes to devproxy. The format follows
 
   Routes without a `health_check` behave exactly as before.
 
+- **`devproxy prune`**: remove stale route records -- entries whose app process is dead and
+  whose port no longer answers (the `⛔ unreachable` rows in `devproxy ls`). They pile up
+  after reboots, `SIGKILL`ed workers, or deleted worktrees, and there was no way to act on
+  them. Routes whose process is still alive are kept (an app starting up or stuck is not
+  garbage), and expose routes are only counted in the output by default (their upstream is an
+  external service that may just be paused); `--expose` removes the ones whose upstream
+  stopped answering as well. Removal goes through the route-table transaction, so the domains
+  disappear from the gateway in the same step; nothing is killed. Asks for confirmation
+  interactively; `--yes` for scripts, exit code 4 when run non-interactively without it.
+
 ## [0.1.1] - 2026-10-30
 
 ### Added

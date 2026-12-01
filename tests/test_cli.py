@@ -232,6 +232,202 @@ def test_config_shows_effective_config(env, monkeypatch):
     assert "domain_suffix" in res.output
 
 
+# ---------------------------------------------------------------- prune
+# "unreachable" has three flavors and prune must treat them differently:
+# dead process + dead port -> the only real garbage (reboot leftovers, a
+# SIGKILLed worker that could no longer unregister); living process + dead
+# port -> an app starting up or stuck, not garbage; expose + dead port -> an
+# external upstream that is merely paused. Only the first kind is removed.
+
+
+def _free_port() -> int:
+    """A port nothing listens on (bind-then-close, the alloc-port test pattern)."""
+    import socket
+
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+def _listening_port() -> tuple[int, object]:
+    import socket
+
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen(1)
+    return s.getsockname()[1], s
+
+
+def _dead_pid() -> int:
+    from devproxy.gateway.runner import pid_is_running
+
+    pid = 999000
+    while pid_is_running(pid):
+        pid += 1
+    return pid
+
+
+def _seed_many_routes(state_dir: Path, routes: list[dict]) -> None:
+    state_dir.mkdir(parents=True, exist_ok=True)
+    (state_dir / "routes.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "domain_suffix": "test",
+                "routes": [
+                    {
+                        "name": r["name"],
+                        "domain": f"{r['name']}.test",
+                        "port": r["port"],
+                        "mode": r.get("mode", "up"),
+                        "upstream": f"127.0.0.1:{r['port']}",
+                        **({"pid": r["pid"]} if r.get("pid") is not None else {}),
+                    }
+                    for r in routes
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_prune_removes_only_stale_records(env, monkeypatch):
+    """Dead process + dead port is garbage; a listening route survives."""
+    _patch_ctx(monkeypatch, env)
+    dead = _dead_pid()
+    live_port, sock = _listening_port()
+    free = _free_port()
+    _seed_many_routes(
+        env / "state",
+        [
+            {"name": "stale", "port": free, "pid": dead},
+            {"name": "healthy", "port": live_port, "pid": os.getpid()},
+        ],
+    )
+    try:
+        res = CliRunner().invoke(app, ["prune", "--yes"])
+    finally:
+        sock.close()
+    assert res.exit_code == 0, res.output
+    remaining = json.loads((env / "state" / "routes.json").read_text())["routes"]
+    assert [r["name"] for r in remaining] == ["healthy"], "only the stale record must be removed"
+    assert "pruned stale" in res.output
+
+
+def test_prune_skips_route_whose_process_is_alive(env, monkeypatch):
+    """Port down but the process lives (starting up or stuck): not garbage."""
+    _patch_ctx(monkeypatch, env)
+    free = _free_port()
+    _seed_many_routes(env / "state", [{"name": "starting", "port": free, "pid": os.getpid()}])
+    res = CliRunner().invoke(app, ["prune", "--yes"])
+    assert res.exit_code == 0, res.output
+    remaining = json.loads((env / "state" / "routes.json").read_text())["routes"]
+    assert [r["name"] for r in remaining] == ["starting"]
+    assert "still alive" in res.output
+
+
+def test_prune_reports_unreachable_expose_and_keeps_it(env, monkeypatch):
+    """An expose route's upstream is an external service; paused is not garbage."""
+    _patch_ctx(monkeypatch, env)
+    free = _free_port()
+    _seed_many_routes(env / "state", [{"name": "legacy", "port": free, "mode": "expose"}])
+    res = CliRunner().invoke(app, ["prune", "--yes"])
+    assert res.exit_code == 0, res.output
+    remaining = json.loads((env / "state" / "routes.json").read_text())["routes"]
+    assert [r["name"] for r in remaining] == ["legacy"]
+    assert "expose" in res.output
+    assert "skipped" in res.output
+    # The report must point at the switch that would remove them.
+    assert "--expose" in res.output
+
+
+def test_prune_with_expose_flag_removes_unreachable_expose(env, monkeypatch):
+    """--expose is the explicit opt-in for cleaning up zombie expose domains."""
+    _patch_ctx(monkeypatch, env)
+    free = _free_port()
+    _seed_many_routes(env / "state", [{"name": "legacy", "port": free, "mode": "expose"}])
+    res = CliRunner().invoke(app, ["prune", "--expose", "--yes"])
+    assert res.exit_code == 0, res.output
+    remaining = json.loads((env / "state" / "routes.json").read_text())["routes"]
+    assert remaining == []
+    assert "pruned legacy" in res.output
+
+
+def test_prune_with_expose_flag_keeps_a_reachable_expose(env, monkeypatch):
+    """--expose only touches expose routes whose upstream stopped answering."""
+    _patch_ctx(monkeypatch, env)
+    live_port, sock = _listening_port()
+    _seed_many_routes(env / "state", [{"name": "legacy", "port": live_port, "mode": "expose"}])
+    try:
+        res = CliRunner().invoke(app, ["prune", "--expose", "--yes"])
+    finally:
+        sock.close()
+    assert res.exit_code == 0, res.output
+    remaining = json.loads((env / "state" / "routes.json").read_text())["routes"]
+    assert [r["name"] for r in remaining] == ["legacy"]
+
+
+def test_prune_expose_flag_does_not_touch_up_routes_with_a_live_process(env, monkeypatch):
+    """--expose is about expose routes; an up route with a live process stays."""
+    _patch_ctx(monkeypatch, env)
+    free = _free_port()
+    _seed_many_routes(env / "state", [{"name": "starting", "port": free, "pid": os.getpid()}])
+    res = CliRunner().invoke(app, ["prune", "--expose", "--yes"])
+    assert res.exit_code == 0, res.output
+    remaining = json.loads((env / "state" / "routes.json").read_text())["routes"]
+    assert [r["name"] for r in remaining] == ["starting"]
+
+
+def test_prune_without_stale_routes_prints_nothing_to_prune(env, monkeypatch):
+    _patch_ctx(monkeypatch, env)
+    live_port, sock = _listening_port()
+    _seed_many_routes(env / "state", [{"name": "healthy", "port": live_port, "pid": os.getpid()}])
+    try:
+        res = CliRunner().invoke(app, ["prune", "--yes"])
+    finally:
+        sock.close()
+    assert res.exit_code == 0, res.output
+    assert "no stale routes" in res.output
+
+
+def test_prune_respects_a_declined_confirmation(env, monkeypatch):
+    _patch_ctx(monkeypatch, env)
+    free = _free_port()
+    _seed_many_routes(env / "state", [{"name": "stale", "port": free, "pid": _dead_pid()}])
+    monkeypatch.setattr("devproxy.cli._shared._interactive", lambda: True)
+    monkeypatch.setattr("devproxy.cli._shared.typer.confirm", lambda *a, **k: False)
+    res = CliRunner().invoke(app, ["prune"])
+    assert res.exit_code == 4, res.output
+    assert "Cancelled" in res.output
+    remaining = json.loads((env / "state" / "routes.json").read_text())["routes"]
+    assert [r["name"] for r in remaining] == ["stale"], "declining must not touch anything"
+
+
+def test_prune_confirm_yes_prunes(env, monkeypatch):
+    _patch_ctx(monkeypatch, env)
+    free = _free_port()
+    _seed_many_routes(env / "state", [{"name": "stale", "port": free, "pid": _dead_pid()}])
+    monkeypatch.setattr("devproxy.cli._shared._interactive", lambda: True)
+    monkeypatch.setattr("devproxy.cli._shared.typer.confirm", lambda *a, **k: True)
+    res = CliRunner().invoke(app, ["prune"])
+    assert res.exit_code == 0, res.output
+    remaining = json.loads((env / "state" / "routes.json").read_text())["routes"]
+    assert remaining == []
+
+
+def test_prune_non_interactive_without_yes_exits_4(env, monkeypatch):
+    _patch_ctx(monkeypatch, env)
+    free = _free_port()
+    _seed_many_routes(env / "state", [{"name": "stale", "port": free, "pid": _dead_pid()}])
+    monkeypatch.setattr("devproxy.cli._shared._interactive", lambda: False)
+    res = CliRunner().invoke(app, ["prune"])
+    assert res.exit_code == 4, res.output
+    remaining = json.loads((env / "state" / "routes.json").read_text())["routes"]
+    assert [r["name"] for r in remaining] == ["stale"]
+
+
 def test_config_marks_effective_storage_and_labels_default_dir(env, monkeypatch):
     """config should only make clear "which storage is actually in effect".
 

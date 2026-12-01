@@ -35,6 +35,7 @@ from devproxy.cli import expose  # noqa: E402,F401
 from devproxy.cli import init  # noqa: E402,F401
 from devproxy.cli import logs  # noqa: E402,F401
 from devproxy.cli import ls  # noqa: E402,F401
+from devproxy.cli import prune  # noqa: E402,F401
 from devproxy.cli import run  # noqa: E402,F401
 from devproxy.cli import selftest  # noqa: E402,F401
 from devproxy.cli import setup  # noqa: E402,F401

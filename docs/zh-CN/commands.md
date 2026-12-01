@@ -79,6 +79,25 @@ devproxy down                # 停本项目全部
 - 手工 `up` 出来的路由**不会**被项目模式的 `down` 碰（只有本文件声明过的才停）。
 - 停了之后 `devproxy up` 一条命令再拉起来。
 
+## prune
+
+清除**失效的路由记录**：应用进程已死、端口也探不通的那些 —— 就是 `ls` 里显示
+`⛔ unreachable` 的记录。典型来源：机器重启（路由表是持久的，pid 不是）、worker
+被 `SIGKILL` 强杀、worktree 被删掉。
+
+```bash
+devproxy prune          # 列出失效记录，确认后清除
+devproxy prune --yes    # 非交互模式
+devproxy prune --expose # 连上游已无响应的 expose 路由一起清
+```
+
+- `ls` 里看着 unreachable 但**进程还活着**的路由会保留（正在启动或卡死的应用不是垃圾）。
+- **expose** 路由默认只*报告*：它的上游是外部服务，可能只是暂时停了；加 `--expose`
+  才会把上游已无响应的那些一起清掉。
+- 清除走路由表事务：Caddyfile 重渲染并 reload，域名同步从网关摘掉。不杀任何进程 ——
+  失效记录的进程本来就已经不在了。
+- 退出码：完成（包括无可清）为 `0`；被拒绝或非交互且未加 `--yes` 为 `4`。
+
 ## ls / ps
 
 列出所有已注册路由（含可达性）。两个名字等价，`ps` 对齐 docker compose。
