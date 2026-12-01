@@ -37,6 +37,7 @@ devproxy up                       # 项目模式：应用 devproxy.toml 的全�
 | `<name>` | 路由名，单标签 `[a-z0-9-]`。省略 = 项目模式 |
 | `--port N` | 显式指定端口（默认自动分配）；被占用时直接失败 |
 | `--ready-timeout S` | 就绪等待秒数（默认取 `config.toml` 的 `ready_timeout`） |
+| `--health-check 路径` | HTTP 健康检查路径（如 `/health`）或 URL：应用返回 2xx 才算就绪 |
 | `--file <路径>` | *[项目模式]* 显式指定 `devproxy.toml`（默认从当前目录向上查找） |
 | `--prune` | *[项目模式]* 移除本文件里已删掉的路由（非交互时须加 `--yes`） |
 | `--yes` | *[项目模式]* 非交互模式，不询问 |

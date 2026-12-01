@@ -33,6 +33,8 @@ from devproxy.core.config import Config
 from devproxy.core.logs import RotatingLogWriter
 from devproxy.gateway.caddy import CaddyAdmin
 from devproxy.gateway.caddy import CaddyError
+from devproxy.gateway.health import health_url
+from devproxy.gateway.health import probe as probe_health
 from devproxy.gateway.names import domain_for
 from devproxy.gateway.names import port_env_name
 from devproxy.gateway.names import validate_name
@@ -102,6 +104,11 @@ class UpRequest:
     # its API): devproxy exports DEVPROXY_<NAME>_PORT for every other
     # route of the same project.
     extra_env: dict[str, str] = field(default_factory=dict)
+    # Optional HTTP health check (a path like "/health", or a full URL).
+    # When set, the route only becomes ready once the app actually answers
+    # with a 2xx -- "the port accepts connections" is not enough. None =
+    # the TCP check alone (the default, and the old behavior).
+    health_check: str | None = None
 
 
 def _start_log_pump(stream, path: Path) -> None:
@@ -498,6 +505,7 @@ class UpRunner:
         ready_timeout: int | None = None,
         on_ready: Callable[[str, int], None] | None = None,
         extra_env: dict[str, str] | None = None,
+        health_check: str | None = None,
     ) -> int:
         """CLI-compatible entry point; the real orchestration lives in
         `_execute`.
@@ -515,6 +523,7 @@ class UpRunner:
                 ready_timeout=ready_timeout,
                 on_ready=on_ready,
                 extra_env=dict(extra_env or {}),
+                health_check=health_check,
             )
         )
 
@@ -548,7 +557,7 @@ class UpRunner:
         watcher: threading.Thread | None = None
         try:
             proc = self._spawn(req, port, child)
-            self._wait_ready(proc, port, self._timeout(req))
+            self._wait_ready(proc, port, self._timeout(req), health_check=req.health_check)
 
             route = self._make_route(req, port, child)
             # Set the flag before registering: a signal may arrive inside
@@ -667,7 +676,19 @@ class UpRunner:
             _start_log_pump(proc.stdout, req.log_path)
         return proc
 
-    def _wait_ready(self, proc: subprocess.Popen, port: int, timeout: int) -> None:
+    def _wait_ready(
+        self,
+        proc: subprocess.Popen,
+        port: int,
+        timeout: int,
+        health_check: str | None = None,
+    ) -> None:
+        """Wait until the app is ready: the port accepts connections, and (when
+        a health check is declared) the app answers it with a 2xx.
+
+        Both stages share one deadline: ready_timeout is the time the app has
+        to become ready, not the time per stage.
+        """
         deadline = time.time() + timeout
         while time.time() < deadline:
             status = _leader_status(proc)
@@ -676,12 +697,45 @@ class UpRunner:
                     raise UpError("child exited before it became ready; not registered")
                 raise UpError(f"child exited first (code={status}); not registered")
             if reachable(port, timeout=1):
+                if health_check is not None:
+                    self._wait_health(proc, health_check, port, deadline)
                 return
             time.sleep(0.3)
         raise UpError(
             f"ready timeout ({timeout}s) -- the app may not be using $PORT; "
             "specify one explicitly with --port"
         )
+
+    def _wait_health(
+        self,
+        proc: subprocess.Popen,
+        health_check: str,
+        port: int,
+        deadline: float,
+    ) -> None:
+        """The port is open; now the app must actually answer the check.
+
+        A listening socket only proves that *something* bound the port. The
+        health check is what separates "the app is serving" from "the app
+        started but its dependencies are broken" -- so it is retried until the
+        deadline, and a failing check fails the up.
+        """
+        last = "no response"
+        while True:
+            status = _leader_status(proc)
+            if status is not None:
+                if status == _EXIT_CODE_PENDING:
+                    raise UpError("child exited before the health check passed; not registered")
+                raise UpError(f"child exited first (code={status}); not registered")
+            ok, last = probe_health(health_check, port)
+            if ok:
+                return
+            if time.time() >= deadline:
+                raise UpError(
+                    "health check did not pass within the ready timeout: "
+                    f"{health_url(health_check, port)} ({last})"
+                )
+            time.sleep(0.5)
 
     def _make_route(self, req: UpRequest, port: int, child: _ChildHandle) -> Route:
         proc = child.proc

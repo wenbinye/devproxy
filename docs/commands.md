@@ -35,6 +35,7 @@ devproxy up                       # project mode: apply every declaration in dev
 | `<name>` | Route name, a single label `[a-z0-9-]`. Omit it for project mode |
 | `--port N` | Explicit port (allocated automatically by default); an out-of-range value is a usage error, e.g. `devproxy: invalid port 99999: must be between 1 and 65535`; fails outright if it is already in use |
 | `--ready-timeout S` | Ready timeout in seconds (defaults to `ready_timeout` in `config.toml`) |
+| `--health-check PATH` | HTTP health check path (e.g. `/health`) or URL: the route becomes ready only after the app answers with 2xx |
 | `--file <path>` | *[project mode]* Explicit `devproxy.toml` (searched upwards from the current directory by default) |
 | `--prune` | *[project mode]* Remove routes deleted from this file (needs `--yes` when non-interactive) |
 | `--yes` | *[project mode]* Non-interactive mode; do not ask |

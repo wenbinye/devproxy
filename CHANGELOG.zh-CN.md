@@ -8,6 +8,21 @@
 
 ## [未发布]
 
+### 新增
+
+- **可选的 HTTP 健康检查**：路由可以在 `devproxy.toml` 里声明
+  `health_check = "/health"`（路径或完整 http(s) URL），前台模式则新增了对应的
+  `--health-check` 选项。此前「就绪」的含义是「端口能连上」—— 应用起来了但依赖断了、
+  或者端口被别的进程抢走，同样能通过这一关。声明健康检查之后，应用必须真的返回
+  **2xx** 才算就绪；检查会一直重试到 `ready_timeout` 用完，不通过则 `up` 直接失败
+  （杀掉子进程、不注册路由）并打印原因：
+
+  ```
+  devproxy: health check did not pass within the ready timeout: http://127.0.0.1:41001/api/v1/health (HTTP 503)
+  ```
+
+  不声明 `health_check` 的路由行为完全不变。
+
 ## [0.1.1]（2026-10-30）
 
 ### 新增

@@ -518,6 +518,10 @@ def _spawn_worker(
         # already in the payload as "port".
         "extra_env": extra_env,
     }
+    # Only added when declared: a JSON null would blur "not declared" and
+    # "declared" apart for the worker.
+    if declared.health_check:
+        payload["health_check"] = declared.health_check
     env = dict(os.environ)
     env[PAYLOAD_ENV] = json.dumps(payload)
     env["PYTHONPATH"] = _pythonpath()

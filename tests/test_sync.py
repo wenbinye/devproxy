@@ -593,6 +593,40 @@ def test_worker_passes_extra_env_to_up_request(monkeypatch, tmp_path):
     assert captured["req"].extra_env == {"DEVPROXY_API_PORT": "41001"}
 
 
+def test_worker_passes_health_check_to_up_request(monkeypatch, tmp_path):
+    """The payload's health_check must end up in the UpRequest -- the worker's
+    readiness wait is what enforces it."""
+    from devproxy.cli import _worker
+
+    captured = {}
+
+    class FakeRunner:
+        def __init__(self, store, config, admin):
+            pass
+
+        def run_request(self, req):
+            captured["req"] = req
+            return 0
+
+    monkeypatch.setattr(_worker, "UpRunner", FakeRunner)
+    paths = Paths(tmp_path / "config", tmp_path / "state", tmp_path / "data")
+    paths.ensure_files()
+    paths.caddyfile.write_text("# test Caddyfile\n", encoding="utf-8")
+    monkeypatch.setattr(_worker, "build_context", lambda: (paths, None, None, None))
+    monkeypatch.setenv(
+        _worker.PAYLOAD_ENV,
+        json.dumps(
+            {
+                "name": "web",
+                "command": ["npm", "run", "dev"],
+                "health_check": "/api/v1/health",
+            }
+        ),
+    )
+    assert _worker.main() == 0
+    assert captured["req"].health_check == "/api/v1/health"
+
+
 def test_worker_runs_app_in_project_dir(monkeypatch, tmp_path):
     """The child process's working directory must be **the directory containing the project file**, not the user's current directory."""
     from devproxy.cli import _worker
@@ -914,6 +948,57 @@ def test_spawn_worker_payload_carries_sibling_ports(monkeypatch, tmp_path):
     payload = json.loads(captured["env"][sync_module.PAYLOAD_ENV])
     assert payload["extra_env"] == {"DEVPROXY_API_PORT": "41001"}
     assert payload["port"] == 41001
+
+
+def test_spawn_worker_payload_carries_health_check(monkeypatch, tmp_path):
+    """A declared health_check must reach the worker's payload so the worker's
+    own readiness wait covers it."""
+    from devproxy.gateway import sync as sync_module
+
+    captured = {}
+
+    class FakePopen:
+        def __init__(self, args, **kwargs):
+            captured["env"] = kwargs.get("env", {})
+
+    monkeypatch.setattr(sync_module.subprocess, "Popen", FakePopen)
+    project = _project(
+        tmp_path, '[[routes]]\nname = "web"\ncommand = ["x"]\nhealth_check = "/health"\n'
+    )
+    declared = project.routes[0]
+    sync_module._spawn_worker(
+        project,
+        declared,
+        tmp_path / "web.log",
+        port=41001,
+        extra_env={},
+    )
+    payload = json.loads(captured["env"][sync_module.PAYLOAD_ENV])
+    assert payload["health_check"] == "/health"
+
+
+def test_spawn_worker_payload_omits_an_undeclared_health_check(monkeypatch, tmp_path):
+    """No health_check in the declaration -> the key is absent (not null), so
+    the worker falls back to the TCP-only readiness check."""
+    from devproxy.gateway import sync as sync_module
+
+    captured = {}
+
+    class FakePopen:
+        def __init__(self, args, **kwargs):
+            captured["env"] = kwargs.get("env", {})
+
+    monkeypatch.setattr(sync_module.subprocess, "Popen", FakePopen)
+    project = _project(tmp_path, UP_TOML)
+    sync_module._spawn_worker(
+        project,
+        project.routes[0],
+        tmp_path / "web.log",
+        port=41001,
+        extra_env={},
+    )
+    payload = json.loads(captured["env"][sync_module.PAYLOAD_ENV])
+    assert "health_check" not in payload
 
 
 def test_sync_never_hands_the_same_port_to_two_routes(ctx, env, project_dir, monkeypatch):

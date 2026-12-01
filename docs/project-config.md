@@ -99,6 +99,8 @@ port = 3000
 | `mode` | no | `"up"` (default, starts a process) or `"expose"` (registers the route only) |
 | `port` | required when `mode="expose"` | `expose` mode: the port the upstream is already listening on. `up` mode: if set, the port is fixed; if omitted, it is allocated automatically |
 | `ready_timeout` | no | Overrides the readiness wait in seconds for this route |
+| `health_check` | no | Optional HTTP health check: a path (e.g. `"/health"`) or an http(s) URL. When set, the route becomes ready only after the app answers it with **2xx** (see below) |
+
 ### ⚠️ `command` does not go through a shell, `$PORT` is not expanded
 
 `command` is an argv array handed directly to `subprocess.Popen`, **with no shell in between**.
@@ -179,6 +181,45 @@ and `devproxy up` exits with code 1:
 ⚠️  conflict web → https://web.test -- command differs (current [...], expected [...])
    Fix: run devproxy down web and then devproxy up again
 ```
+
+### Health checks: "the port is open" is not "the app works"
+
+By default `up` waits for the app's port to **accept a connection**. That answers "is something
+listening?", not "does the app actually work?" -- an API whose database is unreachable, or a
+process that grabbed the port by mistake, passes that check.
+
+A route can declare an HTTP health check:
+
+```toml
+[[routes]]
+name = "api"
+command = ["sh", "-c", "uv run uvicorn app:app --port $PORT"]
+health_check = "/api/v1/health"
+```
+
+- The value is a **path** (probed against the app's own port) or a **full http(s) URL**.
+- The route becomes ready only when the check answers **2xx**. The check is retried until
+  `ready_timeout` runs out, so a slow start (a database still connecting) is fine as long as it
+  succeeds in time.
+- A failing check **fails the up**: the child is killed, no route is registered, and the reason
+  is printed:
+
+  ```
+  devproxy: health check did not pass within the ready timeout: http://127.0.0.1:41001/api/v1/health (HTTP 503)
+  ```
+
+- Without `health_check` nothing changes -- the TCP check alone decides readiness, as before.
+
+Changing `health_check` in the file does **not** restart a running app (like every other
+readiness setting): run `devproxy down <name>` and then `devproxy up` to apply it.
+
+The same check is available in the foreground mode as an option:
+
+```bash
+devproxy up api --health-check /api/v1/health -- sh -c 'uv run uvicorn app:app --port $PORT'
+```
+
+`expose` mode cannot declare it: it starts no process, so there is no readiness to wait for.
 
 ### How to use it
 

@@ -96,6 +96,7 @@ port = 3000
 | `mode` | 否 | `"up"`（默认，起进程）或 `"expose"`（只注册路由） |
 | `port` | `mode="expose"` 时是 | `expose` 模式：上游已在监听的端口。`up` 模式：写了就固定端口，不写就自动分配 |
 | `ready_timeout` | 否 | 覆盖该条路由的就绪等待秒数 |
+| `health_check` | 否 | 可选的 HTTP 健康检查：路径（如 `"/health"`）或 http(s) URL。写了之后，应用必须返回 **2xx** 才算就绪（见下） |
 ### ⚠️ `command` 不过 shell，`$PORT` 不会展开
 
 `command` 是 argv 数组，直接交给 `subprocess.Popen` 执行，**中间没有 shell**。
@@ -169,6 +170,43 @@ command = ["sh", "-c", "cd frontend && BACKEND_PORT=$DEVPROXY_API_PORT npm run d
 ⚠️  conflict web → https://web.test -- command differs (current [...], expected [...])
    Fix: run devproxy down web and then devproxy up again
 ```
+
+### 健康检查：「端口通了」不等于「应用能用」
+
+默认情况下，`up` 只等应用的端口**能连上**。这回答的是「有东西在监听吗」，而不是
+「应用真的能用吗」—— 数据库连不上的 API、或者不小心占了这个端口的别的进程，
+都能通过这一关。
+
+路由可以声明一个 HTTP 健康检查：
+
+```toml
+[[routes]]
+name = "api"
+command = ["sh", "-c", "uv run uvicorn app:app --port $PORT"]
+health_check = "/api/v1/health"
+```
+
+- 值可以是**路径**（用应用自己的端口去探），也可以是**完整的 http(s) URL**。
+- 只有检查返回 **2xx**，路由才算就绪。检查会一直重试到 `ready_timeout` 用完，
+  所以启动慢一点没关系（数据库还在连），只要最终成功就行。
+- 检查不通过，`up` 直接**失败**：子进程被杀掉、不注册路由，并打印原因：
+
+  ```
+  devproxy: health check did not pass within the ready timeout: http://127.0.0.1:41001/api/v1/health (HTTP 503)
+  ```
+
+- 不写 `health_check` 的话行为完全不变 —— 仍然只靠 TCP 检查判断就绪。
+
+改了文件里的 `health_check` **不会**自动重启已经跑着的应用（跟其他就绪相关的设置一样）：
+要生效请先 `devproxy down <名字>`，再 `devproxy up`。
+
+前台模式有对应的选项：
+
+```bash
+devproxy up api --health-check /api/v1/health -- sh -c 'uv run uvicorn app:app --port $PORT'
+```
+
+`expose` 模式不能声明它：它不起进程，没有就绪可言。
 
 ### 怎么用
 

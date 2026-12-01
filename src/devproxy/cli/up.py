@@ -11,6 +11,7 @@ from devproxy.cli._shared import EXIT_PRECONDITION
 from devproxy.cli._shared import EXIT_USAGE
 from devproxy.core.config import READY_TIMEOUT_MAX
 from devproxy.core.config import READY_TIMEOUT_MIN
+from devproxy.gateway.health import is_valid_check
 from devproxy.gateway.names import InvalidNameError
 from devproxy.gateway.names import port_env_name
 from devproxy.gateway.names import validate_name
@@ -21,7 +22,9 @@ from devproxy.gateway.runner import UpError
 from devproxy.gateway.store import RouteStoreError
 
 
-def _validate_cli_args(name: str, port: int | None, ready_timeout: int | None) -> None:
+def _validate_cli_args(
+    name: str, port: int | None, ready_timeout: int | None, health_check: str | None
+) -> None:
     """Usage errors exit with 2, not the runtime-failure 1.
 
     UpRunner validates name/port too, but that is the gateway layer's last gate; the
@@ -40,6 +43,12 @@ def _validate_cli_args(name: str, port: int | None, ready_timeout: int | None) -
             f"{READY_TIMEOUT_MIN} and {READY_TIMEOUT_MAX} seconds",
             EXIT_USAGE,
         )
+    if health_check is not None and not is_valid_check(health_check):
+        s.fail(
+            f"invalid health check {health_check!r}: must be a path (e.g. /health) "
+            "or an http(s) URL",
+            EXIT_USAGE,
+        )
 
 
 @app.command(context_settings={"ignore_unknown_options": True})
@@ -55,6 +64,12 @@ def up(
         None, "--port", help="Explicit port (allocated automatically by default)"
     ),
     ready_timeout: int = typer.Option(None, "--ready-timeout", help="Ready timeout in seconds"),
+    health_check: str = typer.Option(
+        None,
+        "--health-check",
+        help='HTTP health check path (e.g. "/health") or URL: the route becomes '
+        "ready only after the app answers with 2xx",
+    ),
     file: Path = typer.Option(
         None, "--file", help="[project mode] Explicit devproxy.toml (searched upwards by default)"
     ),
@@ -86,7 +101,7 @@ def up(
     cmd = list(data.get("trailing") or [])
     if not cmd:
         s.fail("Missing start command: CMD... is required after --", EXIT_USAGE)
-    _validate_cli_args(name, port, ready_timeout)
+    _validate_cli_args(name, port, ready_timeout, health_check)
 
     paths, config, store, admin = s.build_context()
     s._require_caddyfile(paths)
@@ -128,6 +143,7 @@ def up(
             ready_timeout=ready_timeout,
             on_ready=on_ready,
             extra_env=sibling_env,
+            health_check=health_check,
         )
     except PreconditionError as e:
         # Caddy not running is an unmet precondition, not a runtime failure -- exit 3

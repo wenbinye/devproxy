@@ -10,6 +10,23 @@ User-visible changes to devproxy. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Optional HTTP health checks**: a route can declare `health_check = "/health"` (a path or a
+  full http(s) URL) in `devproxy.toml`, and `devproxy up` gains a matching `--health-check`
+  option for the foreground mode. Until now, "ready" meant "the port accepts a connection" --
+  which also passes when the app started but its dependencies are broken, or when another
+  process grabbed the port. With a health check, the route only becomes ready after the app
+  actually answers with **2xx**; the check is retried until `ready_timeout` runs out, and a
+  failing check fails the `up` (the child is killed, no route is registered) with the reason
+  printed:
+
+  ```
+  devproxy: health check did not pass within the ready timeout: http://127.0.0.1:41001/api/v1/health (HTTP 503)
+  ```
+
+  Routes without a `health_check` behave exactly as before.
+
 ## [0.1.1] - 2026-10-30
 
 ### Added

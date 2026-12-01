@@ -142,6 +142,53 @@ def test_load_project_file_reads_ready_timeout(tmp_path):
     assert load_project_file(path).get("web").ready_timeout == 5
 
 
+def test_load_project_file_reads_health_check(tmp_path):
+    path = _write(
+        tmp_path / PROJECT_FILE_NAME,
+        '[[routes]]\nname = "web"\ncommand = ["x"]\nhealth_check = "/api/v1/health"\n',
+    )
+    assert load_project_file(path).get("web").health_check == "/api/v1/health"
+
+
+def test_load_project_file_reads_health_check_url(tmp_path):
+    path = _write(
+        tmp_path / PROJECT_FILE_NAME,
+        '[[routes]]\nname = "web"\ncommand = ["x"]\nhealth_check = "https://example.test/health"\n',
+    )
+    assert load_project_file(path).get("web").health_check == "https://example.test/health"
+
+
+def test_health_check_must_be_a_string(tmp_path):
+    path = _write(
+        tmp_path / PROJECT_FILE_NAME,
+        '[[routes]]\nname = "web"\ncommand = ["x"]\nhealth_check = 5\n',
+    )
+    with pytest.raises(ProjectFileError) as cm:
+        load_project_file(path)
+    assert "health_check must be a string" in str(cm.value)
+
+
+def test_health_check_must_be_a_path_or_a_url(tmp_path):
+    path = _write(
+        tmp_path / PROJECT_FILE_NAME,
+        '[[routes]]\nname = "web"\ncommand = ["x"]\nhealth_check = "ftp://example.test/health"\n',
+    )
+    with pytest.raises(ProjectFileError) as cm:
+        load_project_file(path)
+    assert "must be a path" in str(cm.value)
+
+
+def test_expose_mode_rejects_health_check(tmp_path):
+    """Expose mode starts no process, so there is no readiness to check."""
+    path = _write(
+        tmp_path / PROJECT_FILE_NAME,
+        '[[routes]]\nname = "legacy"\nmode = "expose"\nport = 3000\nhealth_check = "/health"\n',
+    )
+    with pytest.raises(ProjectFileError) as cm:
+        load_project_file(path)
+    assert "expose mode" in str(cm.value)
+
+
 # --------------------------------- Errors
 
 

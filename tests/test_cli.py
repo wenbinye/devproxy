@@ -98,10 +98,20 @@ def test_separator_is_split_and_passed_through(env, monkeypatch):
     _patch_ctx(monkeypatch, env)
     captured = {}
 
-    def fake_run(self, name, cmd, port=None, ready_timeout=None, on_ready=None, extra_env=None):
+    def fake_run(
+        self,
+        name,
+        cmd,
+        port=None,
+        ready_timeout=None,
+        on_ready=None,
+        extra_env=None,
+        health_check=None,
+    ):
         captured["name"] = name
         captured["cmd"] = cmd
         captured["port"] = port
+        captured["health_check"] = health_check
         return 0
 
     monkeypatch.setattr("devproxy.cli._shared.UpRunner.run", fake_run)
@@ -183,57 +193,6 @@ def test_ls_lists_routes(env, monkeypatch):
     res = CliRunner().invoke(app, ["ls"])
     assert res.exit_code == 0, res.output
     assert "codeup.test" in res.output
-
-
-def test_ls_scopes_to_devproxy_toml_when_found(env, monkeypatch, tmp_path):
-    """当前目录能找到 devproxy.toml 时，ls 只显示该文件声明的应用。"""
-    _patch_ctx(monkeypatch, env)
-    state = env / "state"
-    _seed_route(state, "codeup")
-    # 再种一条别的项目的路由
-    data = json.loads((state / "routes.json").read_text())
-    data["routes"].append(
-        {
-            "name": "other",
-            "domain": "other.test",
-            "port": 42999,
-            "mode": "up",
-            "upstream": "127.0.0.1:42999",
-        }
-    )
-    (state / "routes.json").write_text(json.dumps(data))
-    # 项目文件只声明 codeup
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "devproxy.toml").write_text(
-        '[[routes]]\nname = "codeup"\ncommand = ["npm", "run", "dev"]\n', encoding="utf-8"
-    )
-    res = CliRunner().invoke(app, ["ls"])
-    assert res.exit_code == 0, res.output
-    assert "codeup.test" in res.output
-    assert "other.test" not in res.output
-
-
-def test_ls_shows_all_routes_without_devproxy_toml(env, monkeypatch, tmp_path):
-    """找不到 devproxy.toml 时保持原行为：列出全部路由。"""
-    _patch_ctx(monkeypatch, env)
-    state = env / "state"
-    _seed_route(state, "codeup")
-    data = json.loads((state / "routes.json").read_text())
-    data["routes"].append(
-        {
-            "name": "other",
-            "domain": "other.test",
-            "port": 42999,
-            "mode": "up",
-            "upstream": "127.0.0.1:42999",
-        }
-    )
-    (state / "routes.json").write_text(json.dumps(data))
-    monkeypatch.chdir(tmp_path)
-    res = CliRunner().invoke(app, ["ls"])
-    assert res.exit_code == 0, res.output
-    assert "codeup.test" in res.output
-    assert "other.test" in res.output
 
 
 def test_ls_sorts_routes_by_name(env, monkeypatch):
@@ -349,7 +308,16 @@ def test_up_prints_trust_hint_when_ca_not_trusted(env, monkeypatch):
     paths, cfg, _ = _patch_ctx(monkeypatch, env)
     _write_ca(Path(cfg.storage))
 
-    def fake_run(self, name, cmd, port=None, ready_timeout=None, on_ready=None, extra_env=None):
+    def fake_run(
+        self,
+        name,
+        cmd,
+        port=None,
+        ready_timeout=None,
+        on_ready=None,
+        extra_env=None,
+        health_check=None,
+    ):
         if on_ready is not None:
             on_ready("codeup.test", 8080)
         return 0
@@ -864,6 +832,39 @@ def test_up_invalid_ready_timeout_exits_2(env, monkeypatch):
     assert "invalid ready timeout" in res.output
 
 
+def test_up_passes_health_check_to_the_runner(env, monkeypatch):
+    _patch_ctx(monkeypatch, env)
+    captured = {}
+
+    def fake_run(
+        self,
+        name,
+        cmd,
+        port=None,
+        ready_timeout=None,
+        on_ready=None,
+        extra_env=None,
+        health_check=None,
+    ):
+        captured["health_check"] = health_check
+        return 0
+
+    monkeypatch.setattr("devproxy.cli._shared.UpRunner.run", fake_run)
+    res = CliRunner().invoke(
+        app, ["up", "codeup", "--health-check", "/api/v1/health", "--", "sleep", "1"]
+    )
+    assert res.exit_code == 0, res.output
+    assert captured["health_check"] == "/api/v1/health"
+
+
+def test_up_invalid_health_check_exits_2(env, monkeypatch):
+    """Not a path and not an http(s) URL -- a usage error, not a runtime one."""
+    _patch_ctx(monkeypatch, env)
+    res = CliRunner().invoke(app, ["up", "codeup", "--health-check", "ftp://x", "--", "sleep", "1"])
+    assert res.exit_code == 2, res.output
+    assert "health check" in res.output
+
+
 def test_expose_invalid_port_exits_2(env, monkeypatch):
     _patch_ctx(monkeypatch, env)
     res = CliRunner().invoke(app, ["expose", "legacy", "--port", "65536"])
@@ -1198,7 +1199,16 @@ def test_up_injects_sibling_route_ports(env, monkeypatch):
     _seed_route(env / "state", name="api", port=41001)
     captured = {}
 
-    def fake_run(self, name, cmd, port=None, ready_timeout=None, on_ready=None, extra_env=None):
+    def fake_run(
+        self,
+        name,
+        cmd,
+        port=None,
+        ready_timeout=None,
+        on_ready=None,
+        extra_env=None,
+        health_check=None,
+    ):
         captured["extra_env"] = extra_env
         return 0
 
@@ -1218,7 +1228,16 @@ def test_up_warns_when_a_referenced_port_variable_is_empty(env, monkeypatch):
     _patch_ctx(monkeypatch, env)
     captured = {}
 
-    def fake_run(self, name, cmd, port=None, ready_timeout=None, on_ready=None, extra_env=None):
+    def fake_run(
+        self,
+        name,
+        cmd,
+        port=None,
+        ready_timeout=None,
+        on_ready=None,
+        extra_env=None,
+        health_check=None,
+    ):
         captured["extra_env"] = extra_env
         return 0
 

@@ -30,6 +30,7 @@ from pathlib import Path
 
 from devproxy.core.config import READY_TIMEOUT_MAX
 from devproxy.core.config import READY_TIMEOUT_MIN
+from devproxy.gateway.health import is_valid_check
 from devproxy.gateway.names import InvalidNameError
 from devproxy.gateway.names import port_env_name
 from devproxy.gateway.names import route_name_from_port_env
@@ -46,7 +47,7 @@ MODES = (MODE_UP, MODE_EXPOSE)
 # typo (prot instead of port) would make people think the config took effect
 # when it did not.
 _TOP_LEVEL_KEYS = ("routes",)
-_ROUTE_KEYS = ("name", "command", "mode", "port", "ready_timeout")
+_ROUTE_KEYS = ("name", "command", "mode", "port", "ready_timeout", "health_check")
 
 
 class ProjectFileError(RuntimeError):
@@ -63,6 +64,10 @@ class ProjectRoute:
     command: list[str] | None = None
     port: int | None = None
     ready_timeout: int | None = None
+    # Optional HTTP health check: a path ("/health") or a full http(s) URL.
+    # When set, up waits for an actual 2xx answer instead of stopping at "the
+    # port accepts connections".
+    health_check: str | None = None
 
     @property
     def is_up(self) -> bool:
@@ -230,12 +235,14 @@ def _parse_route(path: Path, index: int, item: object) -> ProjectRoute:
     command = _parse_command(where, name, mode, item)
     port = _parse_port(where, name, mode, item)
     ready_timeout = _parse_ready_timeout(where, name, item)
+    health_check = _parse_health_check(where, name, mode, item)
     return ProjectRoute(
         name=name,
         mode=mode,
         command=command,
         port=port,
         ready_timeout=ready_timeout,
+        health_check=health_check,
     )
 
 
@@ -290,6 +297,25 @@ def _parse_ready_timeout(where: str, name: str, item: dict) -> int | None:
         raise ProjectFileError(
             f"{where} ({name}): ready_timeout {raw} must be between "
             f"{READY_TIMEOUT_MIN}..{READY_TIMEOUT_MAX} seconds"
+        )
+    return raw
+
+
+def _parse_health_check(where: str, name: str, mode: str, item: dict) -> str | None:
+    raw = item.get("health_check")
+    if raw is None:
+        return None
+    if mode == MODE_EXPOSE:
+        raise ProjectFileError(
+            f"{where} ({name}): expose mode does not start a process, "
+            "so health_check cannot be declared"
+        )
+    if not isinstance(raw, str):
+        raise ProjectFileError(f"{where} ({name}): health_check must be a string")
+    if not is_valid_check(raw):
+        raise ProjectFileError(
+            f'{where} ({name}): health_check must be a path (e.g. "/health") '
+            f"or an http(s) URL, got {raw!r}"
         )
     return raw
 
@@ -779,6 +805,8 @@ def render_project_file(routes: list[ProjectRoute], *, notes: list[str] | None =
             lines.append(f"command = [{rendered}]")
         if route.ready_timeout is not None:
             lines.append(f"ready_timeout = {route.ready_timeout}")
+        if route.health_check is not None:
+            lines.append(f"health_check = {_toml_string(route.health_check)}")
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 

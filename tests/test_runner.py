@@ -314,6 +314,99 @@ def test_run_kills_process_on_ready_timeout(paths, tmp_path):
     ), "after a timeout the child and grandchild must be killed (child cleanup by group)"
 
 
+# A real HTTP server on $PORT: HEALTH_STATUS is what /health (any path) answers
+# with. On a 2xx answer the server shuts itself down, so a run() that reaches
+# the health stage returns instead of blocking in the foreground wait.
+_HTTP_APP = """
+import os, threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+STATUS = int(os.environ.get('HEALTH_STATUS', '200'))
+
+class H(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+    def do_GET(self):
+        body = b'ok' if STATUS == 200 else b'no'
+        self.send_response(STATUS)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        if STATUS == 200:
+            threading.Thread(target=SERVER.shutdown).start()
+    def log_message(self, format, *args):
+        pass
+
+SERVER = HTTPServer(('127.0.0.1', int(os.environ['PORT'])), H)
+SERVER.serve_forever()
+"""
+
+
+def test_run_health_check_passes_when_the_app_answers_2xx(paths):
+    """With health_check declared, readiness requires an actual 2xx answer -- a
+    port that merely accepts connections is not enough."""
+    paths.ensure_files()
+    runner = _runner(paths)
+    ready: list[tuple[str, int]] = []
+    rc = runner.run(
+        "web",
+        [sys.executable, "-c", _HTTP_APP],
+        ready_timeout=10,
+        health_check="/health",
+        on_ready=lambda domain, port: ready.append((domain, port)),
+    )
+    assert rc == 0
+    assert ready, "on_ready must fire only after the health check passed"
+
+
+def test_run_health_check_failure_does_not_register_the_route(paths):
+    """The app listens but answers 503: up must fail, kill the child, and leave
+    no route behind -- exactly like a plain ready timeout."""
+    paths.ensure_files()
+    runner = _runner(paths)
+    with pytest.raises(UpError) as cm:
+        runner.run(
+            "web",
+            [sys.executable, "-c", _HTTP_APP],
+            ready_timeout=2,
+            health_check="/health",
+            extra_env={"HEALTH_STATUS": "503"},
+        )
+    assert "health check" in str(cm.value)
+    assert "503" in str(cm.value)
+    assert not paths.routes_json.exists() or (
+        json.loads(paths.routes_json.read_text())["routes"] == []
+    ), "a failed health check must not leave a route behind"
+    # The failing child must not survive the failed up.
+    table = json.loads(paths.routes_json.read_text()) if paths.routes_json.exists() else {}
+    assert table.get("routes", []) == []
+
+
+def test_run_child_exit_during_health_wait_is_reported(paths):
+    """The child exits while the health check has never passed: report the exit,
+    not a timeout -- the same contract as the TCP stage."""
+    paths.ensure_files()
+    runner = _runner(paths)
+    exit_after_one_answer = (
+        "import os,sys;"
+        "from http.server import BaseHTTPRequestHandler,HTTPServer;"
+        "class H(BaseHTTPRequestHandler):"
+        "    protocol_version='HTTP/1.1';"
+        "    def do_GET(self):"
+        "        self.send_response(503);self.send_header('Content-Length','0');self.end_headers();"
+        "        sys.exit(3)"
+        "    def log_message(self,format,*args):pass;"
+        "S=HTTPServer(('127.0.0.1',int(os.environ['PORT'])),H);S.serve_forever()"
+    )
+    with pytest.raises(UpError) as cm:
+        runner.run(
+            "web",
+            [sys.executable, "-c", exit_after_one_answer],
+            ready_timeout=10,
+            health_check="/health",
+        )
+    assert "child exited first" in str(cm.value)
+
+
 def test_watch_re_registers_when_route_lost_from_caddy(paths):
     """The route is lost from Caddy but still in the route table -> the watchdog should re-register it."""
     import threading

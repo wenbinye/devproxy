@@ -117,6 +117,13 @@ def test_render_project_file_marks_expose():
     assert not any(line.strip().startswith("command") for line in content.splitlines())
 
 
+def test_render_project_file_writes_health_check():
+    content = render_project_file(
+        [ProjectRoute(name="web", command=["x"], health_check="/api/v1/health")]
+    )
+    assert 'health_check = "/api/v1/health"' in content
+
+
 # -- command layer ------------------------------------------------------
 
 
