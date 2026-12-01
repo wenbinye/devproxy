@@ -195,6 +195,36 @@ def test_ls_lists_routes(env, monkeypatch):
     assert "codeup.test" in res.output
 
 
+def test_ls_shows_the_pid_of_an_up_route(env, monkeypatch):
+    """The route table remembers the process it started -- ls should show it."""
+    _patch_ctx(monkeypatch, env)
+    _seed_many_routes(env / "state", [{"name": "web", "port": _free_port(), "pid": os.getpid()}])
+    res = CliRunner().invoke(app, ["ls"])
+    assert res.exit_code == 0, res.output
+    assert str(os.getpid()) in res.output
+    assert "PID" in res.output
+
+
+def test_ls_marks_a_dead_pid_as_dead(env, monkeypatch):
+    """A pid that no longer belongs to the app (exited, or reused by the
+    system) must not be presented as if it were running."""
+    _patch_ctx(monkeypatch, env)
+    _seed_many_routes(env / "state", [{"name": "web", "port": _free_port(), "pid": _dead_pid()}])
+    res = CliRunner().invoke(app, ["ls"])
+    assert res.exit_code == 0, res.output
+    assert "dead" in res.output
+
+
+def test_ls_shows_a_dash_for_expose_routes(env, monkeypatch):
+    """Expose routes have no managed process -- the cell is empty, not a pid."""
+    _patch_ctx(monkeypatch, env)
+    _seed_many_routes(env / "state", [{"name": "legacy", "port": _free_port(), "mode": "expose"}])
+    res = CliRunner().invoke(app, ["ls"])
+    assert res.exit_code == 0, res.output
+    assert "legacy.test" in res.output
+    assert "PID" in res.output
+
+
 def test_ls_sorts_routes_by_name(env, monkeypatch):
     """ls sorts by app name ascending -- independent of registration order, stable and predictable."""
     _patch_ctx(monkeypatch, env)

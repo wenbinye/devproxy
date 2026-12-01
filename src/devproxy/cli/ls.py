@@ -7,11 +7,29 @@ from rich.table import Table
 from devproxy.cli import _shared as s
 from devproxy.cli import app
 from devproxy.cli._shared import EXIT_OK
+from devproxy.gateway.project import MODE_UP
 from devproxy.gateway.project import ProjectFileError
 from devproxy.gateway.project import find_project_file
 from devproxy.gateway.project import load_project_file
+from devproxy.gateway.routes import Route
 from devproxy.gateway.routes import RouteTableError
 from devproxy.gateway.runner import reachable
+from devproxy.gateway.sync import app_process_alive
+
+
+def _pid_cell(route: Route) -> str:
+    """The pid of the process devproxy started, or a dash when there is none.
+
+    A pid that no longer belongs to the app (the process exited, or the system
+    reused the number) is marked as dead -- showing it bare would invite the
+    reader to kill an unrelated process. This is the same identity check
+    (`proc_start`) that decides whether a route is still alive.
+    """
+    if route.mode != MODE_UP or route.pid is None:
+        return "-"
+    if not app_process_alive(route):
+        return f"{route.pid} (dead)"
+    return str(route.pid)
 
 
 def _list_routes() -> None:
@@ -38,7 +56,7 @@ def _list_routes() -> None:
     table.add_column("DOMAIN")
     table.add_column("PORT")
     table.add_column("MODE")
-    table.add_column("UPSTREAM")
+    table.add_column("PID")
     table.add_column("STATUS")
     for r in routes:
         ok = reachable(r.port)
@@ -47,7 +65,7 @@ def _list_routes() -> None:
             escape(r.domain),
             str(r.port),
             escape(r.mode),
-            escape(r.upstream),
+            _pid_cell(r),
             "● reachable" if ok else "⛔ unreachable",
         )
     s.console.print(table)

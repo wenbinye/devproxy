@@ -37,6 +37,18 @@ User-visible changes to devproxy. The format follows
   disappear from the gateway in the same step; nothing is killed. Asks for confirmation
   interactively; `--yes` for scripts, exit code 4 when run non-interactively without it.
 
+- **`devproxy ls` shows the PID** of the process devproxy started for each `up` route. A pid
+  that no longer belongs to the app (the process exited, or the system reused the number) is
+  shown as `12345 (dead)` instead of as if it were running -- same identity check
+  (`proc_start`) the rest of the tool uses. `expose` routes have no managed process, so
+  their cell is `-`.
+
+### Changed
+
+- **`devproxy ls` no longer prints the `UPSTREAM` column**: it always reads
+  `127.0.0.1:<port>`, i.e. the same number as the `PORT` column next to it. Dropping it
+  makes room for the PID column without truncating the rest of the table.
+
 ## [0.1.1] - 2026-10-30
 
 ### Added
