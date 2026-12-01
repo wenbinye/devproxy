@@ -185,6 +185,57 @@ def test_ls_lists_routes(env, monkeypatch):
     assert "codeup.test" in res.output
 
 
+def test_ls_scopes_to_devproxy_toml_when_found(env, monkeypatch, tmp_path):
+    """当前目录能找到 devproxy.toml 时，ls 只显示该文件声明的应用。"""
+    _patch_ctx(monkeypatch, env)
+    state = env / "state"
+    _seed_route(state, "codeup")
+    # 再种一条别的项目的路由
+    data = json.loads((state / "routes.json").read_text())
+    data["routes"].append(
+        {
+            "name": "other",
+            "domain": "other.test",
+            "port": 42999,
+            "mode": "up",
+            "upstream": "127.0.0.1:42999",
+        }
+    )
+    (state / "routes.json").write_text(json.dumps(data))
+    # 项目文件只声明 codeup
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "devproxy.toml").write_text(
+        '[[routes]]\nname = "codeup"\ncommand = ["npm", "run", "dev"]\n', encoding="utf-8"
+    )
+    res = CliRunner().invoke(app, ["ls"])
+    assert res.exit_code == 0, res.output
+    assert "codeup.test" in res.output
+    assert "other.test" not in res.output
+
+
+def test_ls_shows_all_routes_without_devproxy_toml(env, monkeypatch, tmp_path):
+    """找不到 devproxy.toml 时保持原行为：列出全部路由。"""
+    _patch_ctx(monkeypatch, env)
+    state = env / "state"
+    _seed_route(state, "codeup")
+    data = json.loads((state / "routes.json").read_text())
+    data["routes"].append(
+        {
+            "name": "other",
+            "domain": "other.test",
+            "port": 42999,
+            "mode": "up",
+            "upstream": "127.0.0.1:42999",
+        }
+    )
+    (state / "routes.json").write_text(json.dumps(data))
+    monkeypatch.chdir(tmp_path)
+    res = CliRunner().invoke(app, ["ls"])
+    assert res.exit_code == 0, res.output
+    assert "codeup.test" in res.output
+    assert "other.test" in res.output
+
+
 def test_ls_sorts_routes_by_name(env, monkeypatch):
     """ls sorts by app name ascending -- independent of registration order, stable and predictable."""
     _patch_ctx(monkeypatch, env)
