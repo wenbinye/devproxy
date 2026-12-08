@@ -611,6 +611,13 @@ def _delete_path(platform: Platform, path: Path | None, privileged: bool) -> str
             shutil.rmtree(target)
         except FileNotFoundError:
             pass
+        except OSError as e:
+            if target.exists():
+                # rmtree can fail halfway (some entries removed, some left):
+                # report both what was aimed at and why it stopped, so the
+                # user knows the tree is only partially gone
+                raise RuntimeError(f"partially deleted {target}: {e}") from e
+            return f"deleted {target}"
     return f"deleted {target}"
 
 

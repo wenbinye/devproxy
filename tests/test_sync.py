@@ -1019,3 +1019,56 @@ def test_sync_never_hands_the_same_port_to_two_routes(ctx, env, project_dir, mon
     assert res.exit_code == 0, res.output
     ports = [recorded[name]["port"] for name in ("a", "b", "c")]
     assert len(set(ports)) == 3, f"two routes share a port: {ports}"
+
+
+def test_prune_routes_skips_a_record_that_changed_underneath(ctx, env, project_dir, monkeypatch):
+    """prune_routes 在事务内重验：确认期间被重新注册的记录不删、进程不收信号。"""
+    paths, cfg, store, admin = ctx
+    old = Route(
+        name="stale",
+        domain="stale.test",
+        port=1,
+        mode="up",
+        upstream="127.0.0.1:1",
+        pid=4242,
+        proc_start="1",
+        source=str(project_dir / "devproxy.toml"),
+    )
+    store.mutate(lambda t: t.upsert(old))
+    revived = Route(
+        name="stale",
+        domain="stale.test",
+        port=1,
+        mode="up",
+        upstream="127.0.0.1:1",
+        pid=9999,
+        proc_start="999",
+        source=str(project_dir / "devproxy.toml"),
+    )
+
+    killed: list[tuple[int, str | None]] = []
+    monkeypatch.setattr(
+        "devproxy.gateway.sync.kill_pid_group",
+        lambda pid, proc_start=None: killed.append((pid, proc_start)),
+    )
+
+    # 包一层 mutate：在 prune 真正开事务前，先把新记录写进去（模拟确认窗口内的变化）
+    import devproxy.gateway.sync as sync_mod
+
+    original_mutate = store.mutate
+    primed = []
+
+    def mutate_with_reregistration(fn):
+        if not primed:
+            primed.append(True)
+            original_mutate(lambda t: t.upsert(revived))
+        return original_mutate(fn)
+
+    monkeypatch.setattr(store, "mutate", mutate_with_reregistration)
+
+    removed = sync_mod.prune_routes(store, [old])
+    assert removed == [], "a re-registered record must not be removed"
+    assert killed == [], "a process we have never seen must not be signalled"
+    data = json.loads((env / "state" / "routes.json").read_text())["routes"]
+    assert len(data) == 1 and data[0]["name"] == "stale"
+    assert data[0]["pid"] == 9999, "the newer record must survive untouched"

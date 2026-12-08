@@ -296,20 +296,32 @@ def execute_sync_plan(
     # 5) prune: clean up declarations removed from this file.
     if plan.prune:
         try:
-            prune_routes(store, plan.prune)
+            removed = prune_routes(store, plan.prune)
         except (RouteStoreError, RouteTableError) as e:
             for route in plan.prune:
                 record(SyncOutcome(route.name, "failed", str(e)))
         else:
+            removed_names = {r.name for r in removed}
             for route in plan.prune:
-                record(
-                    SyncOutcome(
-                        route.name,
-                        "pruned",
-                        "this file no longer declares this route",
-                        domain=route.domain,
+                if route.name in removed_names:
+                    record(
+                        SyncOutcome(
+                            route.name,
+                            "pruned",
+                            "this file no longer declares this route",
+                            domain=route.domain,
+                        )
                     )
-                )
+                else:
+                    record(
+                        SyncOutcome(
+                            route.name,
+                            "skipped",
+                            "the record changed while the confirmation was on "
+                            "screen (re-registered?); not pruned",
+                            domain=route.domain,
+                        )
+                    )
 
     # Output order: declaration order (pruned ones last -- they are no longer
     # declared)
@@ -355,22 +367,38 @@ def register_expose(
     return route
 
 
-def prune_routes(store: RouteStore, routes: list[Route]) -> None:
+def prune_routes(store: RouteStore, routes: list[Route]) -> list[Route]:
     """Remove the given routes and take down their child processes too (same
-    semantics as `devproxy down`)."""
-    names = [r.name for r in routes]
+    semantics as `devproxy down`). Returns the routes that were actually
+    removed.
+
+    The removal re-validates each record inside the store transaction: if the
+    table changed while the confirmation was on screen (the route was
+    re-registered with a new pid, or now belongs to another project), the
+    current record is skipped -- a stale snapshot must never delete a newer
+    route or signal a process it has never seen.
+    """
+    snapshots = {r.name: (r.pid, r.proc_start, r.source) for r in routes}
+    removed: list[Route] = []
 
     def apply(table) -> None:
-        for name in names:
+        for name, snapshot in snapshots.items():
+            current = table.get(name)
+            if current is None:
+                continue  # gone already; nothing to remove
+            if (current.pid, current.proc_start, current.source) != snapshot:
+                continue  # re-registered while we were confirming: keep it
             table.remove(name)
+            removed.append(current)
 
     store.mutate(apply)
-    for route in routes:
+    for route in removed:
         if route.pid:
             # Include the process identity recorded at registration -- the
             # pid may have been reused; do not kill when the identity does
             # not match
             kill_pid_group(route.pid, route.proc_start)
+    return removed
 
 
 def _plan_ports(

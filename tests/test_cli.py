@@ -1853,3 +1853,33 @@ def test_up_warns_when_a_referenced_port_variable_is_empty(env, monkeypatch):
     assert res.exit_code == 0, res.output
     assert "DEVPROXY_API_PORT" in res.output
     assert "will be empty" in res.output
+
+
+def test_prune_skips_a_route_that_came_back_during_confirmation(env, monkeypatch):
+    """确认窗口内同名路由被重新 up（新 pid、进程活）：不删，并如实说明。
+
+    分类发生在提问之前；删除必须在事务里对最新记录重跑失效判定，
+    否则确认期间复活的记录会被误删。
+    """
+    _patch_ctx(monkeypatch, env)
+    free = _free_port()
+    _seed_many_routes(env / "state", [{"name": "stale", "port": free, "pid": _dead_pid()}])
+    from devproxy.gateway.runner import proc_start_time
+
+    def confirm_and_revive(message, **kw):
+        # 模拟确认期间应用被重新 up：同名记录被覆盖为新 pid + 真实 proc_start
+        p = env / "state" / "routes.json"
+        data = json.loads(p.read_text())
+        data["routes"][0]["pid"] = os.getpid()
+        data["routes"][0]["proc_start"] = proc_start_time(os.getpid())
+        p.write_text(json.dumps(data))
+        return True
+
+    monkeypatch.setattr("devproxy.cli._shared._interactive", lambda: True)
+    monkeypatch.setattr("devproxy.cli._shared.typer.confirm", confirm_and_revive)
+
+    res = CliRunner().invoke(app, ["prune"])
+    assert res.exit_code == 0, res.output
+    assert "not pruned" in res.output
+    remaining = json.loads((env / "state" / "routes.json").read_text())["routes"]
+    assert [r["name"] for r in remaining] == ["stale"], "the revived route must survive"

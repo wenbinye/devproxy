@@ -62,6 +62,21 @@ def _classify(
     return stale, stale_expose, alive_unreachable, expose_skipped
 
 
+def _still_stale(route: Route, include_expose: bool) -> bool:
+    """Re-check one CURRENT record against the same stale rules as `_classify`.
+
+    The classification above ran before the confirmation question; the table may
+    have changed while it was on screen (the app was re-upped, the port came
+    back). Deleting by name alone would kill a route that has come back to
+    life, so the removal re-validates against the latest record.
+    """
+    if reachable(route.port):
+        return False
+    if route.mode == MODE_EXPOSE:
+        return include_expose
+    return not app_process_alive(route)
+
+
 @app.command()
 def prune(
     yes: bool = typer.Option(False, "--yes", help="Non-interactive mode; do not ask"),
@@ -105,8 +120,9 @@ def prune(
             f"  ⛔ {escape(route.name)} → https://{escape(route.domain)} "
             f"port {route.port} (expose route, upstream unreachable)"
         )
-    # Confirm first, act second -- same order as sync's --prune: nothing has
-    # changed while the question is on screen.
+    # Confirm first, act second. The classification above is a snapshot: the
+    # removal below re-validates every record inside the store transaction, so
+    # a route that came back while the question was on screen is skipped.
     interactive = s._interactive() and not yes
     if not interactive and not yes:
         names = ", ".join(r.name for r in doomed)
@@ -121,11 +137,17 @@ def prune(
         s.console.print("Cancelled: nothing was changed.")
         raise typer.Exit(EXIT_DECLINED)
 
-    stale_names = {route.name for route in doomed}
+    revived: list[Route] = []
 
     def _remove(table: RouteTable) -> None:
-        for name in stale_names:
-            table.remove(name)
+        for route in doomed:
+            current = table.get(route.name)
+            if current is None:
+                continue  # already gone; nothing to remove
+            if not _still_stale(current, expose):
+                revived.append(current)
+                continue
+            table.remove(route.name)
 
     try:
         store.mutate(_remove)
@@ -133,5 +155,13 @@ def prune(
         s.fail(str(e))
     # No process is killed here -- a stale record's process is already gone
     # (or its pid was reused by something else); there is nothing to signal.
+    revived_names = {r.name for r in revived}
     for route in doomed:
+        if route.name in revived_names:
+            continue
         s.console.print(f"✔ pruned {escape(route.name)}")
+    for route in revived:
+        s.console.print(
+            f"↷ skipped {escape(route.name)} (it came back to life while the "
+            "question was on screen; not pruned)"
+        )

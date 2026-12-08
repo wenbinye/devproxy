@@ -1216,3 +1216,37 @@ def test_cli_interactive_asks_about_migrated_ca(
     assert "CA" in asked[1]
     assert "remove the CA" in result.output
     assert not isolated_cli_platform.commands, "final decline -> nothing executed"
+
+
+def test_delete_path_reports_a_partial_rmtree_failure(paths, tmp_path, monkeypatch):
+    """rmtree 中途失败：结果如实报「partially deleted + 绝对路径 + 原因」；全删完的报成功。"""
+    platform = FakePlatform()
+    tree = tmp_path / "tool-tree"
+    (tree / "sub").mkdir(parents=True)
+    (tree / "keep.txt").write_text("x", encoding="utf-8")
+
+    real_rmtree = uninstall_mod.shutil.rmtree
+
+    def rmtree_halfway(path, *a, **kw):
+        # 模拟删掉子目录后在 keep.txt 上失败：树还在，内容少了一半
+        real_rmtree(path / "sub")
+        raise OSError("permission denied on keep.txt")
+
+    monkeypatch.setattr(uninstall_mod.shutil, "rmtree", rmtree_halfway)
+    with pytest.raises(RuntimeError) as cm:
+        uninstall_mod._delete_path(platform, tree, privileged=False)
+    assert "partially deleted" in str(cm.value)
+    assert str(tree) in str(cm.value)
+    assert tree.exists(), "the partially deleted tree must be reported, not silently swallowed"
+
+    # 第二种：报错时目标其实已经不在了（收尾竞态）-> 按删除成功报告
+    gone = tmp_path / "gone-tree"
+    gone.mkdir()
+
+    def rmtree_then_vanish(path, *a, **kw):
+        real_rmtree(path)
+        raise OSError("raced with another remover")
+
+    monkeypatch.setattr(uninstall_mod.shutil, "rmtree", rmtree_then_vanish)
+    detail = uninstall_mod._delete_path(platform, gone, privileged=False)
+    assert detail.startswith("deleted ")
