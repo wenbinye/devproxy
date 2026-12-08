@@ -10,8 +10,10 @@ macOS platform implementation in Plan 3).
 from __future__ import annotations
 
 import inspect
+import os
 import re
 import shutil
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -88,6 +90,18 @@ ORCA_HINT_MANUAL = (
 # one of them is patched -- a flag on one branch does not cover the other.
 _ORCA_EXEC_LINE = re.compile(r"^\s*exec\b")
 _ORCA_ARG_PASS = re.compile(r'(\s+)("\$@")')
+
+# The flag as a **token**, not a substring: ``--use-system-trust-store-extra`` is
+# a different switch and must not be mistaken for the patch. ``=`` is accepted
+# after the name on purpose -- Chromium's boolean switches are presence-based,
+# so ``--use-system-trust-store=false`` turns the behavior **on** and counts as
+# already patched (we would otherwise insert a duplicate).
+_ORCA_FLAG_TOKEN = re.compile(rf"(?:^|\s){re.escape(ORCA_SYSTEM_TRUST_FLAG)}(?=$|[\s=])")
+
+
+def _orca_flag_present(line: str) -> bool:
+    """Whether this line already passes --use-system-trust-store as a real token."""
+    return _ORCA_FLAG_TOKEN.search(line) is not None
 
 
 class OrcaLauncherState(StrEnum):
@@ -485,7 +499,7 @@ class CertComponent:
         for line in text.splitlines():
             if not _ORCA_EXEC_LINE.match(line):
                 continue
-            if ORCA_SYSTEM_TRUST_FLAG in line:
+            if _orca_flag_present(line):
                 already += 1
             elif _ORCA_ARG_PASS.search(line):
                 patchable += 1
@@ -526,22 +540,61 @@ class CertComponent:
         return ORCA_HINT
 
     @staticmethod
-    def _orca_backup_path(launcher: Path) -> Path:
-        """A fresh timestamped backup path next to the launcher; existing files are never reused.
+    def _orca_backup_stamp() -> str:
+        """``YYYYMMDD-HHMMSS`` in local time -- the one piece tests may freeze."""
+        return datetime.now().strftime("%Y%m%d-%H%M%S")
 
-        ``<name>.bak-YYYYMMDD-HHMMSS`` (local time) -- the same family as the
-        manual ``orca-ide-app.bak-20261208`` copies. Two runs within the same
-        second get ``-2``, ``-3``, ... appended, so **every** patch writes its
-        own copy and none of the older backups is ever overwritten or cleaned
-        up.
+    def _write_orca_backup(self, launcher: Path, text: str) -> Path:
+        """Write a unique timestamped copy of ``text`` beside the launcher; never overwrite one.
+
+        The name is ``<name>.bak-YYYYMMDD-HHMMSS`` (the family of the manual
+        ``orca-ide-app.bak-20261208`` copies), created with ``O_EXCL`` so the
+        "never overwrite" rule is atomic rather than an exists-then-write race.
+        Same-second collisions retry with ``-1``, ``-2``, ...; every patch run
+        keeps its own copy and older backups are never touched. The launcher's
+        permission bits are copied over, so restoring the backup gives back a
+        runnable script with the original mode.
         """
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        backup = launcher.with_name(f"{launcher.name}.bak-{stamp}")
-        counter = 0
-        while backup.exists():
-            counter += 1
-            backup = launcher.with_name(f"{launcher.name}.bak-{stamp}-{counter}")
-        return backup
+        stamp = self._orca_backup_stamp()
+        for counter in range(1000):
+            suffix = f"-{counter}" if counter else ""
+            backup = launcher.with_name(f"{launcher.name}.bak-{stamp}{suffix}")
+            try:
+                with open(backup, "x", encoding="utf-8") as handle:
+                    handle.write(text)
+            except FileExistsError:
+                continue
+            shutil.copymode(launcher, backup)
+            return backup
+        raise OSError(f"no free backup name beside {launcher}")
+
+    @staticmethod
+    def _atomic_write_text(target: Path, text: str) -> None:
+        """Replace ``target``'s contents in one step, keeping its permission bits.
+
+        Plain ``write_text`` truncates first: a full disk or a killed process
+        would leave a half-written launcher and the desktop would not start.
+        The new contents go to a temporary file in the same directory, get the
+        original's mode, and are then moved over the target with ``os.replace``
+        -- one atomic step on the same filesystem.
+
+        Symlinks are resolved on purpose: writing through the link (what
+        ``write_text`` did) patches the Electron script, while ``os.replace`` on
+        the link path would replace the **link itself** with a regular file.
+        """
+        target = target.resolve()
+        fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+        tmp = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
+            shutil.copymode(target, tmp)
+            os.replace(tmp, target)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
 
     def patch_orca_launcher(self, launcher: Path | None = None) -> tuple[bool, Path | None]:
         """Add --use-system-trust-store to every exec line of the Orca launcher; keep a backup.
@@ -554,11 +607,18 @@ class CertComponent:
 
         Every change writes a **fresh timestamped backup** of the file as it was
         just before the edit (``<name>.bak-YYYYMMDD-HHMMSS`` beside the launcher;
-        same-second collisions get ``-2``, ``-3``, ...). Older backups are never
+        same-second collisions get ``-1``, ``-2``, ...). Older backups are never
         overwritten or cleaned up, so each individual change stays reversible by
         restoring the copy its run printed -- a stale ``<name>.bak`` left by a
         manual edit or an earlier scheme is left alone. Returns (changed, backup
         path or None).
+
+        The launcher is replaced atomically and its permission bits are kept
+        (both on the launcher and on the backup), so an interrupted run leaves
+        the original script intact rather than truncated. An ``OSError`` while
+        reading the launcher or writing either file propagates unchanged -- the
+        launcher itself is untouched in that case, and the caller should report
+        it like the UNREADABLE state instead of letting a traceback escape.
 
         Caveat: both the launcher's **path** and its **contents** change with the
         desktop release (the script is regenerated on upgrade), and a launcher can
@@ -574,7 +634,7 @@ class CertComponent:
         lines = text.splitlines(keepends=True)
         changed = False
         for index, line in enumerate(lines):
-            if not _ORCA_EXEC_LINE.match(line) or ORCA_SYSTEM_TRUST_FLAG in line:
+            if not _ORCA_EXEC_LINE.match(line) or _orca_flag_present(line):
                 continue
             match = _ORCA_ARG_PASS.search(line)
             if match is None:
@@ -585,9 +645,8 @@ class CertComponent:
             changed = True
         if not changed:
             return False, None
-        backup = self._orca_backup_path(launcher)
-        backup.write_text(text, encoding="utf-8")
-        launcher.write_text("".join(lines), encoding="utf-8")
+        backup = self._write_orca_backup(launcher, text)
+        self._atomic_write_text(launcher, "".join(lines))
         return True, backup
 
     # -- check ---------------------------------------------------------

@@ -20,6 +20,24 @@ def _print_firefox_note(comp) -> None:
         s.console.print(f"[yellow]⚠ {escape(note)}[/yellow]")
 
 
+def _print_orca_unreadable(launcher) -> None:
+    """The launcher is there but cannot be read -- same advice for both probes."""
+    s.err_console.print(
+        f"The Orca desktop launcher ({launcher}) exists but cannot be read; "
+        "nothing was patched. Check its permissions, or add "
+        f"{ORCA_SYSTEM_TRUST_FLAG} to its exec line by hand and restart it."
+    )
+
+
+def _print_orca_write_failure(launcher, cause: str) -> None:
+    """Read or write failed mid-patch: report it readably; the original is intact."""
+    s.err_console.print(
+        f"The Orca desktop launcher ({launcher}) could not be patched: {escape(cause)}. "
+        "The launcher was left unchanged. Check its permissions, or add "
+        f"{ORCA_SYSTEM_TRUST_FLAG} to its exec line by hand and restart it."
+    )
+
+
 def _patch_orca(comp) -> None:
     """Patch the Orca launcher, printing a distinct message per inspected state.
 
@@ -47,13 +65,17 @@ def _patch_orca(comp) -> None:
         )
         return
     if state is OrcaLauncherState.UNREADABLE:
-        s.err_console.print(
-            f"The Orca desktop launcher ({launcher}) exists but cannot be read; "
-            "nothing was patched. Check its permissions, or add "
-            f"{ORCA_SYSTEM_TRUST_FLAG} to its exec line by hand and restart it."
-        )
+        _print_orca_unreadable(launcher)
         return
-    changed, backup = comp.patch_orca_launcher()
+    try:
+        changed, backup = comp.patch_orca_launcher()
+    except OSError as e:
+        # Read or write failed (permissions, disk full, the file vanished after
+        # the probe). The launcher is only replaced after the backup is written
+        # in full, so in every one of these cases the original is intact -- say
+        # that plainly instead of letting a traceback escape.
+        _print_orca_write_failure(launcher, str(e))
+        return
     if changed:
         s.console.print(
             f"Patched the Orca desktop launcher (backup: {backup}). "

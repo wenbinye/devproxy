@@ -1770,3 +1770,98 @@ def test_patch_orca_launcher_covers_every_exec_branch(tmp_path):
     assert text.count("--use-system-trust-store") == 2
     assert "--use-system-trust-store --use-system-trust-store" not in text
     assert comp.orca_launcher_state(launcher) is OrcaLauncherState.ALREADY_PATCHED
+
+
+# -- 原子替换 / 权限 / symlink / token 级匹配 ---------------------------------
+
+
+def test_patch_orca_launcher_preserves_mode_on_launcher_and_backup(tmp_path):
+    """launcher 原为 0755，patch 后仍是 0755；备份文件权限与原文一致。"""
+    comp, _platform, _paths = _component(tmp_path)
+    launcher = _orca_launcher(tmp_path)
+    launcher.chmod(0o755)
+    changed, backup = comp.patch_orca_launcher(launcher)
+    assert changed is True
+    assert launcher.stat().st_mode & 0o777 == 0o755
+    assert backup is not None
+    assert backup.stat().st_mode & 0o777 == 0o755
+
+
+def test_patch_orca_launcher_leaves_the_file_intact_when_the_backup_fails(tmp_path, monkeypatch):
+    """备份写不出来（磁盘满等）时抛 OSError，且 launcher 原文与权限一点没动。"""
+    comp, _platform, _paths = _component(tmp_path)
+    launcher = _orca_launcher(tmp_path)
+    launcher.chmod(0o755)
+
+    def boom(self, launcher_path, text):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(CertComponent, "_write_orca_backup", boom)
+    with pytest.raises(OSError, match="disk full"):
+        comp.patch_orca_launcher(launcher)
+    assert launcher.read_text(encoding="utf-8") == _ORCA_LAUNCHER
+    assert launcher.stat().st_mode & 0o777 == 0o755
+    # 失败路径不留下临时文件
+    assert not [p for p in tmp_path.iterdir() if p.name.endswith(".tmp")]
+
+
+def test_patch_orca_launcher_never_overwrites_a_colliding_backup(tmp_path, monkeypatch):
+    """同秒命名冲突时用排他创建换下一个后缀，已存在的文件内容原样保留。"""
+    comp, _platform, _paths = _component(tmp_path)
+    launcher = _orca_launcher(tmp_path)
+    monkeypatch.setattr(
+        CertComponent,
+        "_orca_backup_stamp",
+        staticmethod(lambda: "20260101-000000"),
+    )
+    colliding = tmp_path / "orca-ide-app.bak-20260101-000000"
+    colliding.write_text("TAKEN\n", encoding="utf-8")
+    changed, backup = comp.patch_orca_launcher(launcher)
+    assert changed is True
+    assert backup is not None
+    assert backup.name == "orca-ide-app.bak-20260101-000000-1"
+    assert colliding.read_text(encoding="utf-8") == "TAKEN\n"
+    assert backup.read_text(encoding="utf-8") == _ORCA_LAUNCHER
+
+
+def test_patch_orca_launcher_writes_through_a_symlink(tmp_path):
+    """launcher 是 symlink 时：写穿到真实目标、链接本身不被替换、备份落在 launcher 路径旁。"""
+    comp, _platform, _paths = _component(tmp_path)
+    target = tmp_path / "real-orca-ide-app"
+    target.write_text(_ORCA_LAUNCHER, encoding="utf-8")
+    launcher = tmp_path / "orca-ide-app"
+    launcher.symlink_to(target)
+    changed, backup = comp.patch_orca_launcher(launcher)
+    assert changed is True
+    # 写穿：目标文件拿到开关；链接本身仍是链接（os.replace 不能落在链接路径上）
+    assert launcher.is_symlink()
+    assert "--use-system-trust-store" in launcher.read_text(encoding="utf-8")
+    assert "--use-system-trust-store" in target.read_text(encoding="utf-8")
+    # 备份在 launcher 路径旁（与既有行为一致），内容是改动前的原文
+    assert backup is not None
+    assert backup.parent == tmp_path
+    assert backup.read_text(encoding="utf-8") == _ORCA_LAUNCHER
+
+
+def test_orca_state_ignores_a_flag_lookalike(tmp_path):
+    """--use-system-trust-store-extra 是别的开关：按 token 匹配，不算已打标。"""
+    comp, _platform, _paths = _component(tmp_path)
+    launcher = _orca_launcher(
+        tmp_path, _ORCA_LAUNCHER.replace('"$@"', '--use-system-trust-store-extra "$@"')
+    )
+    assert comp.orca_launcher_state(launcher) is OrcaLauncherState.PATCHABLE
+    changed, backup = comp.patch_orca_launcher(launcher)
+    assert changed is True
+    # 注入的是完整开关，而不是把别的开关当成已存在而跳过
+    assert '--use-system-trust-store "$@"' in launcher.read_text(encoding="utf-8")
+    assert backup is not None
+
+
+def test_orca_state_treats_flag_false_as_present(tmp_path):
+    """Chromium 布尔开关按 presence 生效：--use-system-trust-store=false 也算已打标，不重复插入。"""
+    comp, _platform, _paths = _component(tmp_path)
+    launcher = _orca_launcher(
+        tmp_path, _ORCA_LAUNCHER.replace('"$@"', '--use-system-trust-store=false "$@"')
+    )
+    assert comp.orca_launcher_state(launcher) is OrcaLauncherState.ALREADY_PATCHED
+    assert comp.patch_orca_launcher(launcher) == (False, None)

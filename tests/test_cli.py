@@ -1602,6 +1602,36 @@ def test_trust_orca_explains_a_changed_script(env, monkeypatch):
     assert "Traceback" not in shown
 
 
+def test_trust_orca_explains_an_unreadable_launcher(env, monkeypatch):
+    """launcher 不可读：给出与探测状态一致的可读提示，而不是抛栈。"""
+
+    class Unreadable(_FakeOrcaCert):
+        state = OrcaLauncherState.UNREADABLE
+
+    res = _trust_orca(monkeypatch, Unreadable)
+    assert res.exit_code == 0, res.output
+    shown = (res.stdout or "") + (res.stderr or "")
+    assert "cannot be read" in shown
+    assert "--use-system-trust-store" in shown
+    assert "Traceback" not in shown
+
+
+def test_trust_orca_reports_a_write_failure_readably(env, monkeypatch):
+    """patch 过程中读写失败（磁盘满等）：可读提示 + 原文未动，不抛裸 traceback。"""
+
+    class Failing(_FakeOrcaCert):
+        def patch_orca_launcher(self):
+            raise OSError("disk full")
+
+    res = _trust_orca(monkeypatch, Failing)
+    assert res.exit_code == 0, res.output
+    shown = (res.stdout or "") + (res.stderr or "")
+    assert "could not be patched" in shown
+    assert "disk full" in shown
+    assert "was left unchanged" in shown
+    assert "Traceback" not in shown
+
+
 def test_up_injects_sibling_route_ports(env, monkeypatch):
     """Foreground `devproxy up` also hands the app the ports of the routes that
     are already registered -- that is how a frontend finds its API when the
