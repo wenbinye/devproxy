@@ -1561,6 +1561,8 @@ def test_trust_orca_patches_the_launcher_and_names_the_backup(env, monkeypatch):
     assert res.exit_code == 0, res.output
     assert "Patched the Orca desktop launcher" in res.output
     assert "orca-ide-app.bak" in res.output
+    # 提示里带上可直接照抄的恢复命令
+    assert "To revert: cp /tmp/orca-ide-app.bak" in res.output
 
 
 def test_trust_orca_says_when_the_launcher_is_already_patched(env, monkeypatch):

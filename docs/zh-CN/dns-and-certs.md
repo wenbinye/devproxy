@@ -115,9 +115,10 @@ NSS 库都不读。跑过 `devproxy trust` 之后，curl 和 Chrome 都正常，
 `*.test` 站点在 Orca 内嵌浏览器里仍然报证书错误。
 
 `devproxy trust --orca` 给 Orca 桌面端启动脚本（`~/.local/bin/orca-ide-app`）打
-补丁：在每个 exec 行的 `"$@"` 参数透传前加 `--use-system-trust-store`，首次写入前
-保留 `<name>.bak` 备份，幂等。之后重启 Orca 桌面端生效。手动改那个启动脚本加同样
-的开关也可以 —— 这个子命令只是把它自动化。
+补丁：在每个 exec 行的 `"$@"` 参数透传前加 `--use-system-trust-store`，每次改动前
+写一份新的带时间戳备份（`<name>.bak-YYYYMMDD-HHMMSS`）并打印恢复命令，幂等。之后
+重启 Orca 桌面端生效。手动改那个启动脚本加同样的开关也可以 —— 这个子命令只是把它
+自动化。
 
 启动脚本的**路径与内容都会随桌面版升级变化**，而且可能有多个 exec 行（官方版 /
 本地构建版各一条）。脚本不存在、不可读、或已找不到预期的 exec 行时，命令会说明

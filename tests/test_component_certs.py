@@ -1,3 +1,4 @@
+import re
 import subprocess
 from pathlib import Path
 
@@ -1639,6 +1640,8 @@ def test_patch_orca_launcher_adds_the_flag_and_keeps_a_backup(tmp_path):
     changed, backup = comp.patch_orca_launcher(launcher)
     assert changed is True
     assert backup is not None and backup.is_file()
+    # 备份名带时间戳（YYYYMMDD-HHMMSS），与手工习惯的 orca-ide-app.bak-20261208 同族
+    assert re.fullmatch(r"orca-ide-app\.bak-\d{8}-\d{6}(-\d+)?", backup.name)
     assert backup.read_text(encoding="utf-8") == _ORCA_LAUNCHER
     assert "--use-system-trust-store" in launcher.read_text(encoding="utf-8")
 
@@ -1715,16 +1718,36 @@ def test_patch_orca_launcher_handles_a_rewritten_exec_line(tmp_path):
     assert backup.read_text(encoding="utf-8") == _REWRITTEN_LAUNCHER
 
 
-def test_patch_orca_launcher_does_not_overwrite_an_existing_backup(tmp_path):
-    """备份只在首次写入前生成；已存在的 .bak 永不覆盖，最初的原文保持可恢复。"""
+def test_patch_orca_launcher_writes_a_fresh_backup_and_leaves_older_ones_alone(tmp_path):
+    """每次改动都写一份新的时间戳备份；既有的 .bak（如手工留的旧版）不被覆盖。"""
     comp, _platform, _paths = _component(tmp_path)
     launcher = _orca_launcher(tmp_path)
-    backup = tmp_path / "orca-ide-app.bak"
-    backup.write_text("OLDER ORIGINAL\n", encoding="utf-8")
-    changed, patched_to = comp.patch_orca_launcher(launcher)
+    stale = tmp_path / "orca-ide-app.bak"
+    stale.write_text("OLDER ORIGINAL\n", encoding="utf-8")
+    changed, backup = comp.patch_orca_launcher(launcher)
     assert changed is True
-    assert patched_to == backup
-    assert backup.read_text(encoding="utf-8") == "OLDER ORIGINAL\n"
+    assert backup is not None and backup != stale
+    assert backup.is_file()
+    # 新备份保存的是本次改动前的原文，而不是复用旧备份
+    assert backup.read_text(encoding="utf-8") == _ORCA_LAUNCHER
+    assert stale.read_text(encoding="utf-8") == "OLDER ORIGINAL\n"
+
+
+def test_each_patch_run_keeps_its_own_backup(tmp_path):
+    """连续两次改动各留一份备份；同一秒内命名冲突时加序号后缀，也不覆盖前一份。"""
+    comp, _platform, _paths = _component(tmp_path)
+    launcher = _orca_launcher(tmp_path)
+    changed, first = comp.patch_orca_launcher(launcher)
+    assert changed is True
+    # 还原成未打补丁的内容（模拟桌面版升级重写脚本后再次执行 trust --orca）
+    launcher.write_text(_REWRITTEN_LAUNCHER, encoding="utf-8")
+    changed, second = comp.patch_orca_launcher(launcher)
+    assert changed is True
+    assert first is not None and second is not None
+    assert first != second
+    assert first.is_file() and second.is_file()
+    assert first.read_text(encoding="utf-8") == _ORCA_LAUNCHER
+    assert second.read_text(encoding="utf-8") == _REWRITTEN_LAUNCHER
 
 
 # 真实 launcher 可能有两个 exec 分支（官方版 / 本地构建版），其中一个可能已被手工改过

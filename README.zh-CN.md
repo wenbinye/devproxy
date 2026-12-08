@@ -201,7 +201,8 @@ Caddy 的内部 CA **在第一次加载 `tls internal` 站点时**才生成 —�
 - **Orca 的内嵌浏览器**是 Electron：只认 Chromium 内置的公开根证书，系统信任库和 NSS 库
   都不读，所以即便跑过 `devproxy trust`，本地 `*.test` 站点在那里仍然报证书错误。跑
   **`devproxy trust --orca`** 给它打补丁（`~/.local/bin/orca-ide-app`）：在 exec 行加上
-  `--use-system-trust-store`，首次写入前保留 `<name>.bak` 备份，重复执行不会重复插入。
+  `--use-system-trust-store`，每次改动前都会写一份新的带时间戳备份
+  （`<name>.bak-YYYYMMDD-HHMMSS`，输出里带可直接照抄的恢复命令），重复执行不会重复插入。
   之后重启 Orca 桌面端生效。手动改那一行 exec 是同样的效果 —— 这个子命令只是把它自动化，
   并在启动脚本不存在、或桌面版升级后脚本内容变化时说明情况、给出手动处理办法。
 

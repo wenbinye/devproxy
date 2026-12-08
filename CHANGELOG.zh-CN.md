@@ -15,7 +15,8 @@
   证书，既不读系统信任库也不读 NSS 库，所以即便跑过 `devproxy trust`，Orca 内嵌浏览器
   访问本地 `*.test` 站点仍然报证书错误。新选项就是把「手动在
   `~/.local/bin/orca-ide-app` 的 exec 行加 `--use-system-trust-store`」这个改法自动化：
-  首次写入前保留 `<name>.bak` 备份，重复执行不会重复插入；重启 Orca 桌面端生效。
+  每次改动前都写一份新的带时间戳备份（`<name>.bak-YYYYMMDD-HHMMSS`）并打印恢复命令，
+  重复执行不会重复插入；重启 Orca 桌面端生效。
   `devproxy setup` 检测到 Orca 桌面端时也会打印同样的提示；启动脚本不存在、或桌面版
   升级后脚本内容变化找不到目标行时，两种「什么都没做」各自给出可读说明与手动处理办法，
   不会静默当成成功。

@@ -211,7 +211,8 @@ what curl and Chrome read. Two browsers ignore both:
   so local `*.test` sites show certificate errors there even after `devproxy trust`.
   Run **`devproxy trust --orca`** to patch its desktop launcher
   (`~/.local/bin/orca-ide-app`): it adds `--use-system-trust-store` to the exec line,
-  keeps a `<name>.bak` backup before the first write, and is idempotent. Restart the
+  writes a fresh timestamped backup (`<name>.bak-YYYYMMDD-HHMMSS`, and the printed
+  revert command) before every change, and is idempotent. Restart the
   Orca desktop afterwards. The manual workaround — editing that exec line yourself —
   does the same thing; the subcommand just automates it, and tells you what is wrong
   when the launcher is missing or its script has changed shape after a desktop

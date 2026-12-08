@@ -131,8 +131,9 @@ certificate error inside Orca's embedded browser.
 
 `devproxy trust --orca` patches the Orca desktop launcher
 (`~/.local/bin/orca-ide-app`): it adds `--use-system-trust-store` to each exec line
-(before the `"$@"` argument pass-through), keeps a `<name>.bak` backup before the first
-write, and is idempotent. Restart the Orca desktop afterwards. The same switch can be
+(before the `"$@"` argument pass-through), writes a fresh timestamped backup
+(`<name>.bak-YYYYMMDD-HHMMSS`) before every change and prints the command to restore
+it, and is idempotent. Restart the Orca desktop afterwards. The same switch can be
 added by hand to that launcher; the subcommand just automates it.
 
 The launcher's **path and contents change with the desktop release**, and it may carry

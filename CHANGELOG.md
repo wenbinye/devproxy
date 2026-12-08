@@ -17,8 +17,9 @@ User-visible changes to devproxy. The format follows
   Chromium's built-in public root store and reads neither the system trust store nor the
   NSS DB, so even after `devproxy trust` local `*.test` sites showed certificate errors
   inside Orca's embedded browser. The new option adds `--use-system-trust-store` to the
-  launcher's exec line (the manual workaround, automated), keeps a `<name>.bak` backup
-  before the first write, and is idempotent; restart the Orca desktop to apply it.
+  launcher's exec line (the manual workaround, automated), writes a fresh timestamped
+  backup (`<name>.bak-YYYYMMDD-HHMMSS`) before every change and prints the revert
+  command, and is idempotent; restart the Orca desktop to apply it.
   `devproxy setup` now prints the same hint when it detects the Orca desktop, and a
   missing launcher or a launcher whose script changed shape (the script is regenerated
   by every desktop release) each get their own readable message with the manual fix --

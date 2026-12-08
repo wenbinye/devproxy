@@ -13,6 +13,7 @@ import inspect
 import re
 import shutil
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 
@@ -524,6 +525,24 @@ class CertComponent:
             return ORCA_HINT_MANUAL
         return ORCA_HINT
 
+    @staticmethod
+    def _orca_backup_path(launcher: Path) -> Path:
+        """A fresh timestamped backup path next to the launcher; existing files are never reused.
+
+        ``<name>.bak-YYYYMMDD-HHMMSS`` (local time) -- the same family as the
+        manual ``orca-ide-app.bak-20261208`` copies. Two runs within the same
+        second get ``-2``, ``-3``, ... appended, so **every** patch writes its
+        own copy and none of the older backups is ever overwritten or cleaned
+        up.
+        """
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        backup = launcher.with_name(f"{launcher.name}.bak-{stamp}")
+        counter = 0
+        while backup.exists():
+            counter += 1
+            backup = launcher.with_name(f"{launcher.name}.bak-{stamp}-{counter}")
+        return backup
+
     def patch_orca_launcher(self, launcher: Path | None = None) -> tuple[bool, Path | None]:
         """Add --use-system-trust-store to every exec line of the Orca launcher; keep a backup.
 
@@ -533,10 +552,13 @@ class CertComponent:
         also report (False, None) -- use `orca_launcher_state` to tell those
         cases apart before deciding what to print.
 
-        The original file is kept beside the launcher as ``<name>.bak`` before
-        the first write (an existing backup is never overwritten, so the very
-        first original stays recoverable); the change is reversible by restoring
-        that copy. Returns (changed, backup path or None).
+        Every change writes a **fresh timestamped backup** of the file as it was
+        just before the edit (``<name>.bak-YYYYMMDD-HHMMSS`` beside the launcher;
+        same-second collisions get ``-2``, ``-3``, ...). Older backups are never
+        overwritten or cleaned up, so each individual change stays reversible by
+        restoring the copy its run printed -- a stale ``<name>.bak`` left by a
+        manual edit or an earlier scheme is left alone. Returns (changed, backup
+        path or None).
 
         Caveat: both the launcher's **path** and its **contents** change with the
         desktop release (the script is regenerated on upgrade), and a launcher can
@@ -563,9 +585,8 @@ class CertComponent:
             changed = True
         if not changed:
             return False, None
-        backup = launcher.with_name(launcher.name + ".bak")
-        if not backup.exists():
-            backup.write_text(text, encoding="utf-8")
+        backup = self._orca_backup_path(launcher)
+        backup.write_text(text, encoding="utf-8")
         launcher.write_text("".join(lines), encoding="utf-8")
         return True, backup
 

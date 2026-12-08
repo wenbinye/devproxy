@@ -217,7 +217,7 @@ devproxy trust --yes
 |---|---|
 | `--yes` | 非交互模式，不询问（需要提权时必须加） |
 | `--allow-ephemeral-trust` | 允许在重定向（`DEVPROXY_*_DIR`）的环境里安装：这种环境的 CA 是一次性的，装进机器信任库只会留下一代垃圾根证书 |
-| `--orca` | 同时给 Orca 桌面端启动脚本（`~/.local/bin/orca-ide-app`）注入 `--use-system-trust-store`，让它的内嵌 Electron 浏览器读取系统信任库；首次写入前保留 `<name>.bak` 备份，幂等 |
+| `--orca` | 同时给 Orca 桌面端启动脚本（`~/.local/bin/orca-ide-app`）注入 `--use-system-trust-store`，让它的内嵌 Electron 浏览器读取系统信任库；每次改动前写一份新的带时间戳备份（`<name>.bak-YYYYMMDD-HHMMSS`）并打印恢复命令，幂等 |
 
 **什么时候需要跑**：第一次注册路由后（Caddy 这时才有 CA）。
 **Firefox 不读 NSS 库也不读系统信任库**（默认）—— 需手动导入或开

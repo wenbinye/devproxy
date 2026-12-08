@@ -57,6 +57,7 @@ def _patch_orca(comp) -> None:
     if changed:
         s.console.print(
             f"Patched the Orca desktop launcher (backup: {backup}). "
+            f"To revert: cp {backup} {launcher}. "
             "Restart the Orca desktop to apply -- its embedded browser reads "
             "the system trust store after this."
         )
