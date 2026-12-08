@@ -11,6 +11,20 @@ such as "decide trust by certificate content" that only the real tool can verify
 `certutil` is not on the machine the whole group is skipped automatically and the rest
 are unaffected; CI therefore installs `libnss3-tools` specifically.
 
+## Sandboxes and one-off agent runs
+
+When you point devproxy at a scratch tree (an agent run, a test sandbox), redirect the
+`DEVPROXY_CONFIG_DIR` / `DEVPROXY_STATE_DIR` / `DEVPROXY_DATA_DIR` environment variables
+or keep the storage under the **system temp directory**. Those are what the
+redirected-environment guard recognizes: machine-wide steps (`setup`, `trust`,
+`uninstall`) refuse to touch the real trust stores from such a sandbox.
+
+**A temporary storage written to a mounted volume or any other persistent path
+(e.g. `/mnt/vol/sandbox-storage`) does NOT trip that guard** -- it is not the default
+tree and not under the temp directory, so a one-off CA minted there can end up in the
+real system trust store. Keep sandbox storage in the temp directory, or set the env
+vars, or pass `--allow-ephemeral-trust` deliberately.
+
 Set up the development environment from the lockfile (`uv.lock` must be committed):
 
 ```bash

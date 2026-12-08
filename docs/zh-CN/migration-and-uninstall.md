@@ -87,6 +87,9 @@ devproxy uninstall --yes       # 非交互（CI / 脚本）必须加，否则退
   （服务单元、DNS drop-in、系统 CA），`uninstall` 会先逐项列出再拒绝（退出码 4）。
   `--dry-run` 仍可预览；`--allow-ephemeral-trust` 是显式逃生门。`setup` 在 legacy 迁移
   **之前**应用同一规则，所以沙箱运行不可能改写真实的 `caddy.service`。
+- 守卫识别沙箱的依据是 `DEVPROXY_*_DIR` 变量，**或**落在系统临时目录之下的 storage。
+  写在挂载卷或其他持久路径的临时 storage 两条都不满足 —— 不会触发判定；沙箱 storage
+  请放临时目录（或设置环境变量），不要放挂载点上。
 - 加 `--purge` 时，`config.toml` 里的 `storage` / `caddy_bin` 若解析到文件系统根、用户
   主目录、主目录的父目录、家目录的直接子目录（`~/Documents`、`~/Downloads`）、相对路径
   或层级过浅的路径，会以可读错误中止计划，不做任何删除。

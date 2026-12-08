@@ -8,6 +8,18 @@
 建一个真的 NSS 库，验证「按证书内容判定信任」这类只有真工具才验得了的行为。
 机器上没有 `certutil` 时整组自动跳过，不影响其余用例；CI 因此专门装了 `libnss3-tools`。
 
+## 沙箱与一次性 agent 运行
+
+让 devproxy 指向一棵临时目录树（agent 运行、测试沙箱）时，请设置
+`DEVPROXY_CONFIG_DIR` / `DEVPROXY_STATE_DIR` / `DEVPROXY_DATA_DIR` 环境变量，或把
+storage 放在**系统临时目录**之下——重定向环境守卫认的就是这两样：机器级步骤
+（`setup` / `trust` / `uninstall`）在沙箱里会拒绝触碰真实信任库。
+
+**写到挂载卷等持久路径的临时 storage（如 `/mnt/vol/sandbox-storage`）不会触发该
+判定** —— 它既不是默认树、也不在临时目录下，那里签发的一次性 CA 可能被装进真实
+的系统信任库。沙箱 storage 请放临时目录、设置环境变量，或显式传
+`--allow-ephemeral-trust`。
+
 开发环境按锁文件装（`uv.lock` 必须提交）：
 
 ```bash

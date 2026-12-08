@@ -104,6 +104,10 @@ installed caddy yourself, this step deletes it too.
   units, DNS drop-ins, the system CA) and lists them first. `--dry-run` still previews;
   `--allow-ephemeral-trust` opts in explicitly. `setup` applies the same rule **before**
   a legacy migration, so a sandbox run can never rewrite the real `caddy.service`.
+- The guard recognizes a sandbox by the `DEVPROXY_*_DIR` variables **or** a storage
+  under the system temp directory. A temporary storage on a mounted volume or another
+  persistent path matches **neither** -- it does not trip the guard, so keep sandbox
+  storage in the temp directory (or set the env vars) rather than on a mount.
 - With `--purge`, a `storage` / `caddy_bin` from `config.toml` that resolves to the
   filesystem root, the home directory, its parent, a direct child of the home directory
   (`~/Documents`, `~/Downloads`), a relative path, or a too-shallow path aborts the plan
