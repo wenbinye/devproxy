@@ -1200,6 +1200,15 @@ def test_up_invalid_health_check_exits_2(env, monkeypatch):
     assert "health check" in res.output
 
 
+def test_up_malformed_health_check_url_exits_2(env, monkeypatch):
+    """前缀合法但解析不出端口/主机的 URL（评审复现样例）同样是 usage 错误。"""
+    _patch_ctx(monkeypatch, env)
+    for raw in ("http://127.0.0.1:abc/x", "http://[::1"):
+        res = CliRunner().invoke(app, ["up", "codeup", "--health-check", raw, "--", "sleep", "1"])
+        assert res.exit_code == 2, res.output
+        assert "health check" in res.output
+
+
 def test_expose_invalid_port_exits_2(env, monkeypatch):
     _patch_ctx(monkeypatch, env)
     res = CliRunner().invoke(app, ["expose", "legacy", "--port", "65536"])

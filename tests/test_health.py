@@ -111,3 +111,71 @@ def test_probe_uses_the_full_url_when_given():
     finally:
         server.shutdown()
     assert ok is True
+
+
+# --------------------------------- malformed URLs (P2-3)
+
+
+def test_is_valid_check_rejects_a_malformed_port():
+    """`http://127.0.0.1:abc/x` 通过前缀校验后会在 probe 里炸 ValueError：必须在声明处就拒绝。"""
+    from devproxy.gateway.health import is_valid_check
+
+    assert is_valid_check("http://127.0.0.1:abc/x") is False
+
+
+def test_is_valid_check_rejects_an_unterminated_ipv6_host():
+    """`http://[::1` 连 urlsplit 都过不去：同样在声明处拒绝，而不是 probe 里抛裸异常。"""
+    from devproxy.gateway.health import is_valid_check
+
+    assert is_valid_check("http://[::1") is False
+
+
+def test_probe_reports_a_malformed_url_as_a_failed_probe():
+    """兜底：即使畸形 URL 到了 probe()，也是探测失败，绝不是裸 ValueError/traceback。"""
+    ok, reason = probe("http://127.0.0.1:abc/x", 1)
+    assert ok is False
+    assert reason
+
+
+# --------------------------------- oversized response body (P2-11)
+
+
+class _HugeBodyHandler(BaseHTTPRequestHandler):
+    """Declares a multi-MB body but sends only a slice, then stops talking."""
+
+    protocol_version = "HTTP/1.1"
+
+    def do_GET(self):  # noqa: N802 - the name is fixed by BaseHTTPRequestHandler
+        declared = 8 * 1024 * 1024
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(declared))
+        self.end_headers()
+        try:
+            self.wfile.write(b"x" * 8192)  # far less than declared; the rest never comes
+        except OSError:
+            pass  # the probe closed early -- exactly the behavior under test
+        self.connection.close()
+
+    def log_message(self, format, *args):  # noqa: A002 - the base class fixes this name
+        pass
+
+
+def test_probe_does_not_download_a_huge_response_body():
+    """read() 只取一小片用于干净关连接：声明 8MB 只发 8KB，也必须立即判成功。"""
+    import time as _time
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _HugeBodyHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    port = server.server_address[1]
+    try:
+        started = _time.monotonic()
+        ok, reason = probe("/health", port, timeout=5)
+        elapsed = _time.monotonic() - started
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert ok is True, f"a truncated huge body must still count as 2xx: {reason}"
+    # 未加 read(4096) 时，无参数 read() 会等满 Content-Length：要么超时失败，要么拖满 2 秒
+    assert elapsed < 1.0, f"probe must not wait for the undelivered body (took {elapsed:.2f}s)"

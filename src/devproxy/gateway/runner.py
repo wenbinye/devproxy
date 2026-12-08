@@ -689,8 +689,12 @@ class UpRunner:
         Both stages share one deadline: ready_timeout is the time the app has
         to become ready, not the time per stage.
         """
-        deadline = time.time() + timeout
-        while time.time() < deadline:
+        # time.monotonic(), not time.time(): the rest of the timeouts in this
+        # repository use the monotonic clock, and a wall-clock jump (NTP sync,
+        # manual date change) would otherwise shorten or extend the deadline
+        # arbitrarily.
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
             status = _leader_status(proc)
             if status is not None:
                 if status == _EXIT_CODE_PENDING:
@@ -730,7 +734,7 @@ class UpRunner:
             ok, last = probe_health(health_check, port)
             if ok:
                 return
-            if time.time() >= deadline:
+            if time.monotonic() >= deadline:
                 raise UpError(
                     "health check did not pass within the ready timeout: "
                     f"{health_url(health_check, port)} ({last})"

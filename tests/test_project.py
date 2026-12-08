@@ -178,6 +178,19 @@ def test_health_check_must_be_a_path_or_a_url(tmp_path):
     assert "must be a path" in str(cm.value)
 
 
+def test_health_check_rejects_a_malformed_url(tmp_path):
+    """`http://127.0.0.1:abc/x`、`http://[::1` 这类畸形 URL 必须在声明处就报
+    ProjectFileError，而不是等 probe() 在运行时抛裸 ValueError。"""
+    for raw in ("http://127.0.0.1:abc/x", "http://[::1"):
+        path = _write(
+            tmp_path / PROJECT_FILE_NAME,
+            f'[[routes]]\nname = "web"\ncommand = ["x"]\nhealth_check = "{raw}"\n',
+        )
+        with pytest.raises(ProjectFileError) as cm:
+            load_project_file(path)
+        assert "must be a path" in str(cm.value)
+
+
 def test_expose_mode_rejects_health_check(tmp_path):
     """Expose mode starts no process, so there is no readiness to check."""
     path = _write(

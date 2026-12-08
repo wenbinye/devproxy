@@ -24,10 +24,24 @@ _OK_MAX = 299
 def is_valid_check(check: str) -> bool:
     """A health check is either a path ("/health") or a full http(s) URL.
 
-    Shared by the config parser and the CLI so both accept exactly the same
-    declarations.
+    A full URL is really parsed: `urlsplit` plus accessing `.port` raise
+    ValueError on malformed input (`http://127.0.0.1:abc/x`, `http://[::1`).
+    Accepting those here would push the crash into probe(), where a foreground
+    `up` dies with a traceback and a project-mode worker dies silently -- both
+    must instead get a usage/config error at declaration time.
     """
-    return check.startswith("/") or check.startswith(("http://", "https://"))
+    if check.startswith("/"):
+        return True
+    if not check.startswith(("http://", "https://")):
+        return False
+    try:
+        parts = urlsplit(check)
+        if not parts.hostname:
+            return False
+        _ = parts.port  # a malformed port (":abc", out of range) raises ValueError
+    except ValueError:
+        return False
+    return True
 
 
 def health_url(check: str, port: int) -> str:
@@ -45,12 +59,17 @@ def probe(check: str, port: int, timeout: float = 2.0) -> tuple[bool, str]:
     """One probe. Returns (ok, reason): reason is empty on success and a short
     description ("HTTP 503", "[Errno 111] Connection refused") otherwise."""
     url = health_url(check, port)
-    parts = urlsplit(url)
-    host = parts.hostname or "127.0.0.1"
-    conn_port = parts.port or (443 if parts.scheme == "https" else 80)
-    path = parts.path or "/"
-    if parts.query:
-        path = f"{path}?{parts.query}"
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname or "127.0.0.1"
+        conn_port = parts.port or (443 if parts.scheme == "https" else 80)
+        path = parts.path or "/"
+        if parts.query:
+            path = f"{path}?{parts.query}"
+    except ValueError as e:
+        # A malformed URL must surface as a failed probe, never as a bare
+        # ValueError crashing the foreground `up` or a background worker
+        return False, f"invalid health check URL {url!r}: {e}"
     conn_cls = (
         http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
     )
@@ -59,7 +78,10 @@ def probe(check: str, port: int, timeout: float = 2.0) -> tuple[bool, str]:
         conn.request("GET", path, headers={"User-Agent": "devproxy-health-check"})
         resp = conn.getresponse()
         status = resp.status
-        resp.read()  # drain the body so the connection can be closed cleanly
+        # Drain only a small slice: the body is irrelevant, this is just so the
+        # connection can be closed cleanly. An unbounded read() would download
+        # the whole response (a multi-MB asset endpoint would stall readiness).
+        resp.read(4096)
     except (OSError, http.client.HTTPException) as e:
         return False, str(e) or type(e).__name__
     finally:

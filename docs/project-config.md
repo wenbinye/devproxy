@@ -210,6 +210,13 @@ health_check = "/api/v1/health"
 
 - Without `health_check` nothing changes -- the TCP check alone decides readiness, as before.
 
+- A **full `https://` URL** is probed with the system's certificate verification on:
+  the certificate must be trusted (for local `*.test` domains, run `devproxy trust`
+  first) **and** its hostname must match the URL's host (a bare IP against a
+  domain-only certificate fails). A path-style `health_check` is immune -- it talks
+  plain HTTP to the app's own port. There is deliberately no "skip verification"
+  option; point the check at the plain-HTTP path instead.
+
 Changing `health_check` in the file does **not** restart a running app (like every other
 readiness setting): run `devproxy down <name>` and then `devproxy up` to apply it.
 

@@ -196,6 +196,10 @@ health_check = "/api/v1/health"
   ```
 
 - 不写 `health_check` 的话行为完全不变 —— 仍然只靠 TCP 检查判断就绪。
+- **完整的 `https://` URL** 探测会照常做证书校验：证书必须受系统信任
+  （本地 `*.test` 域名先跑 `devproxy trust`），**且主机名要匹配**（用裸 IP 探测
+  只签了域名的证书会失败）。路径形式的 `health_check` 不受影响 —— 它与应用自身
+  端口走明文 HTTP。刻意不提供「跳过校验」的选项；需要时把检查指向明文 HTTP 路径即可。
 
 改了文件里的 `health_check` **不会**自动重启已经跑着的应用（跟其他就绪相关的设置一样）：
 要生效请先 `devproxy down <名字>`，再 `devproxy up`。
