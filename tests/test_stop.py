@@ -80,8 +80,8 @@ def _routes(store) -> list[str]:
 
 def test_stop_stops_all_project_apps(project_env, monkeypatch):
     """Stop every app declared by this project: remove routes + kill processes by registered identity."""
-    _, paths, store = project_env
-    source = str(paths.state_dir / "devproxy.toml")
+    project, paths, store = project_env
+    source = str(project / "devproxy.toml")
     _seed(store, "web", source, pid=111)
     _seed(store, "api", source, pid=222)
     killed: list[tuple[int, str | None]] = []
@@ -99,8 +99,8 @@ def test_stop_stops_all_project_apps(project_env, monkeypatch):
 
 def test_stop_never_touches_other_projects(project_env, monkeypatch):
     """Manual routes (no source) and other projects' routes must **not** be touched."""
-    _, paths, store = project_env
-    source = str(paths.state_dir / "devproxy.toml")
+    project, paths, store = project_env
+    source = str(project / "devproxy.toml")
     _seed(store, "web", source, pid=111)
     _seed(store, "manual", None, pid=333)  # started manually with up
     _seed(store, "other", "/elsewhere/devproxy.toml")  # another project's
@@ -111,6 +111,23 @@ def test_stop_never_touches_other_projects(project_env, monkeypatch):
     assert _routes(store) == ["manual", "other"]
     # The output reports only what this project stopped -- one app, not the two others
     assert "All stopped (1 apps)" in result.output
+
+
+def test_stop_leaves_a_same_name_route_of_another_project_alone(project_env, monkeypatch):
+    """B 项目 down 时，A 项目注册的同名路由（web）必须原样保留，进程也不收 SIGTERM。"""
+    _, paths, store = project_env
+    _seed(store, "web", "/projects/a/devproxy.toml", pid=222)
+    killed: list[tuple[int, str | None]] = []
+    monkeypatch.setattr(
+        "devproxy.cli._shared.kill_pid_group",
+        lambda pid, proc_start=None: killed.append((pid, proc_start)),
+    )
+
+    result = _invoke([])
+    assert result.exit_code == 0, result.output
+    assert _routes(store) == ["web"], "another project's same-name route must stay"
+    assert killed == [], "its process must not be signalled"
+    assert "No running apps." in result.output
 
 
 def test_stop_with_none_running_is_ok(project_env):
@@ -142,8 +159,8 @@ def test_stop_outside_project_exits_2(tmp_path, monkeypatch):
 
 def test_stop_route_with_no_pid_is_removed_silently(project_env, monkeypatch):
     """Routes started by expose have no pid -- remove the route only, never kill."""
-    _, paths, store = project_env
-    source = str(paths.state_dir / "devproxy.toml")
+    project, paths, store = project_env
+    source = str(project / "devproxy.toml")
     _seed(store, "web", source, pid=None)
     monkeypatch.setattr("devproxy.cli._shared.kill_pid_group", lambda *a, **k: None)
     result = _invoke([])

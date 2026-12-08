@@ -33,6 +33,7 @@ def stop_project_apps() -> None:
         s.fail(str(e), EXIT_USAGE)
 
     declared = {route.name for route in project.routes}
+    source = str(found)
     _, _, store, _ = s.build_context()
 
     stopped: list[tuple[str, int | None, str | None]] = []
@@ -40,7 +41,12 @@ def stop_project_apps() -> None:
 
         def _remove_declared(table) -> None:
             for route in list(table.routes):
-                if route.name in declared:
+                # A matching NAME is not enough: two projects may both declare
+                # `web`, and removing by name alone would stop the other
+                # project's app (same rule as sync's prune: route.source must
+                # point at THIS devproxy.toml). Manual routes have no source and
+                # are never touched.
+                if route.name in declared and route.source == source:
                     stopped.append((route.name, route.pid, route.proc_start))
                     table.remove(route.name)
 
