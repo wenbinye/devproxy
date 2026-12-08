@@ -8,6 +8,9 @@ from devproxy.cli import app
 from devproxy.cli._shared import EXIT_DECLINED
 from devproxy.cli._shared import EXIT_OK
 from devproxy.cli._shared import EXIT_SUDO
+from devproxy.components.certs import ORCA_LAUNCHER
+from devproxy.components.certs import ORCA_SYSTEM_TRUST_FLAG
+from devproxy.components.certs import OrcaLauncherState
 
 
 def _print_firefox_note(comp) -> None:
@@ -15,6 +18,52 @@ def _print_firefox_note(comp) -> None:
     note = s.component_note(comp, "firefox_note")
     if note:
         s.console.print(f"[yellow]⚠ {escape(note)}[/yellow]")
+
+
+def _patch_orca(comp) -> None:
+    """Patch the Orca launcher, printing a distinct message per inspected state.
+
+    The state is probed *before* patching so "the script is missing" and "the
+    script changed shape (a new desktop release)" get their own explanations --
+    a shared "nothing to do" would leave the user unable to tell which happened,
+    and the second case needs a manual fix the hint names explicitly.
+    """
+    state = comp.orca_launcher_state()
+    launcher = ORCA_LAUNCHER.expanduser()
+    if state is OrcaLauncherState.MISSING:
+        s.console.print(
+            f"The Orca desktop launcher was not found ({launcher}); nothing to patch. "
+            "If Orca is installed elsewhere, add "
+            f"{ORCA_SYSTEM_TRUST_FLAG} to its exec line by hand and restart it."
+        )
+        return
+    if state is OrcaLauncherState.UNRECOGNIZED:
+        s.err_console.print(
+            f"The Orca desktop launcher exists ({launcher}) but its exec line does not "
+            "match the expected shape -- the desktop release probably changed the "
+            "script. Nothing was patched. Add "
+            f"{ORCA_SYSTEM_TRUST_FLAG} to the exec line by hand (it belongs before "
+            'the "$@" argument pass-through), then restart the Orca desktop.'
+        )
+        return
+    if state is OrcaLauncherState.UNREADABLE:
+        s.err_console.print(
+            f"The Orca desktop launcher ({launcher}) exists but cannot be read; "
+            "nothing was patched. Check its permissions, or add "
+            f"{ORCA_SYSTEM_TRUST_FLAG} to its exec line by hand and restart it."
+        )
+        return
+    changed, backup = comp.patch_orca_launcher()
+    if changed:
+        s.console.print(
+            f"Patched the Orca desktop launcher (backup: {backup}). "
+            "Restart the Orca desktop to apply -- its embedded browser reads "
+            "the system trust store after this."
+        )
+    else:
+        s.console.print(
+            f"The Orca desktop launcher already passes {ORCA_SYSTEM_TRUST_FLAG}; nothing to do."
+        )
 
 
 @app.command()
@@ -25,10 +74,17 @@ def trust(
         "--allow-ephemeral-trust",
         help="Allow installing the CA even in a redirected (DEVPROXY_*_DIR) environment",
     ),
+    orca: bool = typer.Option(
+        False,
+        "--orca",
+        help="Also patch the Orca desktop launcher (its Electron browser ignores system and NSS CAs)",
+    ),
 ) -> None:
     """Install the CA root certificate into the system trust store and the NSS DB."""
     paths, config, _, _ = s.build_context()
     comp = s.CertComponent(s._platform(), paths, config)
+    if orca:
+        _patch_orca(comp)
     actions = comp.plan()
     if not actions:
         if not comp.ca_path.exists():

@@ -12,7 +12,7 @@ All devproxy commands. The naming follows **docker compose**: project-level oper
 | [`init`](#init) | Generate `devproxy.toml` |
 | [`setup`](#setup) | Deploy the local dev environment (Caddy, dnsmasq, DNS, certificates, autostart) |
 | [`doctor`](#doctor) | Health check: report whatever is missing and the command that fixes it |
-| [`trust`](#trust) | Install the CA root certificate into the system trust store and the NSS DB |
+| [`trust`](#trust) | Install the CA root certificate into the system trust store and the NSS DB (`--orca` also patches the Orca desktop launcher) |
 | [`config`](#config) | Show the configuration currently in effect |
 | [`selftest`](#selftest) | End-to-end self-check against an isolated instance |
 | [`run`](#run) | Supervise Caddy in the foreground (for environments without systemd) |
@@ -199,8 +199,9 @@ devproxy trust --yes
 |---|---|
 | `--yes` | Non-interactive mode; do not ask (required when elevation is needed) |
 | `--allow-ephemeral-trust` | Allow installing even in a redirected (`DEVPROXY_*_DIR`) environment -- such an environment gets a one-off CA, and installing it would leave a garbage root in the machine's trust store |
+| `--orca` | Also patch the Orca desktop launcher (`~/.local/bin/orca-ide-app`) with `--use-system-trust-store`, so its embedded Electron browser reads the system trust store; keeps a `<name>.bak` backup, idempotent |
 
-**When you need to run it**: after the first route is registered (that is when Caddy creates the CA). **Firefox reads neither the NSS DB nor the system trust store** (by default) — you must import the certificate manually or enable `security.enterprise_roots.enabled`; see [DNS and certificates](dns-and-certs.md#certificates-exact-site-blocks-not-wildcards).
+**When you need to run it**: after the first route is registered (that is when Caddy creates the CA). **Firefox reads neither the NSS DB nor the system trust store** (by default) — you must import the certificate manually or enable `security.enterprise_roots.enabled`; see [DNS and certificates](dns-and-certs.md#certificates-exact-site-blocks-not-wildcards). **Orca's embedded browser (Electron) ignores both as well** — run `devproxy trust --orca` and restart the Orca desktop; if the launcher is missing or its script changed shape after a desktop upgrade, the command says so and names the manual fix.
 
 ## config
 

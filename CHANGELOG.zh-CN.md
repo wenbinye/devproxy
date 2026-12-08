@@ -10,6 +10,16 @@
 
 ### 新增
 
+- **`devproxy trust --orca`**：给 Orca 桌面端启动脚本注入 `--use-system-trust-store`，
+  让它的内嵌 Electron 浏览器信任 devproxy 的 CA。Electron 只信 Chromium 内置的公开根
+  证书，既不读系统信任库也不读 NSS 库，所以即便跑过 `devproxy trust`，Orca 内嵌浏览器
+  访问本地 `*.test` 站点仍然报证书错误。新选项就是把「手动在
+  `~/.local/bin/orca-ide-app` 的 exec 行加 `--use-system-trust-store`」这个改法自动化：
+  首次写入前保留 `<name>.bak` 备份，重复执行不会重复插入；重启 Orca 桌面端生效。
+  `devproxy setup` 检测到 Orca 桌面端时也会打印同样的提示；启动脚本不存在、或桌面版
+  升级后脚本内容变化找不到目标行时，两种「什么都没做」各自给出可读说明与手动处理办法，
+  不会静默当成成功。
+
 - **可选的 HTTP 健康检查**：路由可以在 `devproxy.toml` 里声明
   `health_check = "/health"`（路径或完整 http(s) URL），前台模式则新增了对应的
   `--health-check` 选项。此前「就绪」的含义是「端口能连上」—— 应用起来了但依赖断了、

@@ -190,6 +190,21 @@ Caddy 的内部 CA **在第一次加载 `tls internal` 站点时**才生成 —�
 `devproxy doctor` 在 CA 尚未生成时显示「尚无 CA 根证书（将在首条路由注册时由 Caddy 生成）」，
 这是正常状态，不是故障。
 
+### 自带证书库的浏览器
+
+`devproxy trust` 把 CA 装进系统信任库和 NSS 库 —— 这是 curl 和 Chrome 读取的地方。有两种
+浏览器两者都不读：
+
+- **Firefox** 用自己的证书库（`~/.mozilla/firefox/<profile>/cert9.db`）。要么手动把 CA
+  导入进去，要么在 `about:config` 里打开 `security.enterprise_roots.enabled`。装了 Firefox
+  的机器上，`setup` / `trust` 会打印这条提示。
+- **Orca 的内嵌浏览器**是 Electron：只认 Chromium 内置的公开根证书，系统信任库和 NSS 库
+  都不读，所以即便跑过 `devproxy trust`，本地 `*.test` 站点在那里仍然报证书错误。跑
+  **`devproxy trust --orca`** 给它打补丁（`~/.local/bin/orca-ide-app`）：在 exec 行加上
+  `--use-system-trust-store`，首次写入前保留 `<name>.bak` 备份，重复执行不会重复插入。
+  之后重启 Orca 桌面端生效。手动改那一行 exec 是同样的效果 —— 这个子命令只是把它自动化，
+  并在启动脚本不存在、或桌面版升级后脚本内容变化时说明情况、给出手动处理办法。
+
 ---
 
 ## 命令
@@ -205,7 +220,7 @@ Caddy 的内部 CA **在第一次加载 `tls internal` 站点时**才生成 —�
 | `devproxy ls` / `devproxy ps` | 列出所有已注册路由（含可达性），按应用名升序 |
 | `devproxy logs [caddy\|dnsmasq\|<路由名>]` | 跟随日志：服务本身（默认 `caddy`）或 sync 起的应用 |
 | `devproxy logs <路由名> --edit` | 用 `$EDITOR` 打开该路由的日志文件（未设时依次找 `vim` / `vi` / `nano`；`--list` 看有哪些、连完整路径） |
-| `devproxy trust` | 单独安装 CA 根证书（系统信任库 + NSS 库 / 系统钥匙串） |
+| `devproxy trust` | 单独安装 CA 根证书（系统信任库 + NSS 库 / 系统钥匙串）；`--orca` 同时给 Orca 桌面端启动脚本打补丁 |
 | `devproxy config` | 显示当前生效配置与渲染出的路由片段 |
 | `devproxy selftest` | 隔离 Caddy 实例端到端自检 |
 | `devproxy uninstall` | 卸载：停服务、移除单元、DNS 路由与（可选）CA。默认保守保留你的配置、个人站点、Caddy 存储与备份 |

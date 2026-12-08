@@ -198,6 +198,25 @@ count). So on a clean machine:
 Until the CA exists, `devproxy doctor` reports "no CA root certificate yet (Caddy
 creates it when the first route is registered)" — that is a normal state, not a fault.
 
+### Browsers that keep their own certificate store
+
+`devproxy trust` installs the CA into the system trust store and the NSS DB — that is
+what curl and Chrome read. Two browsers ignore both:
+
+- **Firefox** uses its own certificate DB (`~/.mozilla/firefox/<profile>/cert9.db`).
+  Import the CA there by hand, or set `security.enterprise_roots.enabled` in
+  `about:config`. `setup` / `trust` print this reminder when Firefox is installed.
+- **Orca's embedded browser** is Electron: it verifies certificates against Chromium's
+  built-in public root store and reads neither the system trust store nor the NSS DB,
+  so local `*.test` sites show certificate errors there even after `devproxy trust`.
+  Run **`devproxy trust --orca`** to patch its desktop launcher
+  (`~/.local/bin/orca-ide-app`): it adds `--use-system-trust-store` to the exec line,
+  keeps a `<name>.bak` backup before the first write, and is idempotent. Restart the
+  Orca desktop afterwards. The manual workaround — editing that exec line yourself —
+  does the same thing; the subcommand just automates it, and tells you what is wrong
+  when the launcher is missing or its script has changed shape after a desktop
+  upgrade.
+
 ---
 
 ## Commands
@@ -213,7 +232,7 @@ creates it when the first route is registered)" — that is a normal state, not 
 | `devproxy ls` / `devproxy ps` | List every registered route (with reachability), sorted by app name |
 | `devproxy logs [caddy\|dnsmasq\|<route name>]` | Follow logs: a service (default `caddy`) or an app started by up |
 | `devproxy logs <route name> --edit` | Open the route's log file with `$EDITOR` (falls back to `vim` / `vi` / `nano`; `--list` shows what exists plus full paths) |
-| `devproxy trust` | Install the CA root certificate on its own (system store + NSS DB / system keychain) |
+| `devproxy trust` | Install the CA root certificate on its own (system store + NSS DB / system keychain); `--orca` also patches the Orca desktop launcher |
 | `devproxy config` | Show the effective configuration and the rendered route snippet |
 | `devproxy selftest` | End-to-end self-check against an isolated Caddy instance |
 | `devproxy uninstall` | Uninstall: stop services, remove units, the DNS route, and (optionally) the CA. Conservative by default: your config, personal sites, Caddy storage, and backups stay |

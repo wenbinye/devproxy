@@ -115,6 +115,18 @@ def _confirm_or_exit(plan, yes: bool) -> None:
             raise typer.Exit(EXIT_DECLINED)
 
 
+def _print_orca_note(paths, config) -> None:
+    """Tell Orca desktop users that its Electron browser needs its own trust step.
+
+    Same shape as the Firefox reminder: a hint, printed only when the launcher is
+    really there (and the CA exists), so machines without Orca stay quiet.
+    """
+    comp = s.CertComponent(s._platform(), paths, config)
+    note = s.component_note(comp, "orca_browser_note")
+    if note:
+        s.console.print(f"[yellow]⚠ {escape(note)}[/yellow]")
+
+
 def _report_noop(plan, paths, config) -> None:
     """Nothing to change: report the trust state if all is ready, otherwise report honestly."""
     unhealthy = [r for r in plan.reports if not r.status.ok]
@@ -123,6 +135,7 @@ def _report_noop(plan, paths, config) -> None:
         # The trust hint only shows when the CA exists and is not fully trusted; with
         # --no-trust an existing CA is still reported (the user explicitly skipped trust here)
         s._print_trust_hint_if_needed(paths, config)
+        _print_orca_note(paths, config)
         raise typer.Exit(EXIT_OK)
     # No actions to run but the components are unhealthy -- never claim "ready"
     s.print_noop_unhealthy(unhealthy)
@@ -193,3 +206,4 @@ def setup(
         s.fail_for_apply_errors(elevation_errors)
     s.console.print(f"Done. Try: {UP_EXAMPLE}")
     s._print_trust_hint_if_needed(paths, config)
+    _print_orca_note(paths, config)

@@ -12,6 +12,18 @@ User-visible changes to devproxy. The format follows
 
 ### Added
 
+- **`devproxy trust --orca`** patches the Orca desktop launcher so its embedded
+  Electron browser trusts the devproxy CA. Electron verifies certificates against
+  Chromium's built-in public root store and reads neither the system trust store nor the
+  NSS DB, so even after `devproxy trust` local `*.test` sites showed certificate errors
+  inside Orca's embedded browser. The new option adds `--use-system-trust-store` to the
+  launcher's exec line (the manual workaround, automated), keeps a `<name>.bak` backup
+  before the first write, and is idempotent; restart the Orca desktop to apply it.
+  `devproxy setup` now prints the same hint when it detects the Orca desktop, and a
+  missing launcher or a launcher whose script changed shape (the script is regenerated
+  by every desktop release) each get their own readable message with the manual fix --
+  neither is passed off as a silent success.
+
 - **Optional HTTP health checks**: a route can declare `health_check = "/health"` (a path or a
   full http(s) URL) in `devproxy.toml`, and `devproxy up` gains a matching `--health-check`
   option for the foreground mode. Until now, "ready" meant "the port accepts a connection" --

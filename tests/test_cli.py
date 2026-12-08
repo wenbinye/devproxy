@@ -8,6 +8,7 @@ from typer.testing import CliRunner
 
 from devproxy.cli import app
 from devproxy.cli._shared import DevProxyGroup
+from devproxy.components.certs import OrcaLauncherState
 from devproxy.core.caddy_env import CaddyEnvArchiveError
 from devproxy.core.config import Config
 from devproxy.core.config import ConfigError
@@ -1532,6 +1533,71 @@ def test_trust_tolerates_component_without_firefox_note(env, monkeypatch):
     monkeypatch.setattr("devproxy.cli._shared.CertComponent", PlainCert)
     res = CliRunner().invoke(app, ["trust", "--yes"])
     assert res.exit_code == 0, res.output
+
+
+# ------------------------------------- Orca desktop launcher (Electron)
+
+
+class _FakeOrcaCert(_FakeTrustCert):
+    """Fake certificate component whose Orca launcher state is scriptable."""
+
+    state = OrcaLauncherState.PATCHABLE
+    patched = (True, Path("/tmp/orca-ide-app.bak"))
+
+    def orca_launcher_state(self):
+        return self.state
+
+    def patch_orca_launcher(self):
+        return self.patched
+
+
+def _trust_orca(monkeypatch, cls=_FakeOrcaCert):
+    monkeypatch.setattr("devproxy.cli._shared.CertComponent", cls)
+    return CliRunner().invoke(app, ["trust", "--orca", "--yes"])
+
+
+def test_trust_orca_patches_the_launcher_and_names_the_backup(env, monkeypatch):
+    res = _trust_orca(monkeypatch)
+    assert res.exit_code == 0, res.output
+    assert "Patched the Orca desktop launcher" in res.output
+    assert "orca-ide-app.bak" in res.output
+
+
+def test_trust_orca_says_when_the_launcher_is_already_patched(env, monkeypatch):
+    class AlreadyPatched(_FakeOrcaCert):
+        state = OrcaLauncherState.ALREADY_PATCHED
+        patched = (False, None)
+
+    res = _trust_orca(monkeypatch, AlreadyPatched)
+    assert res.exit_code == 0, res.output
+    assert "already passes --use-system-trust-store" in res.output
+
+
+def test_trust_orca_explains_a_missing_launcher(env, monkeypatch):
+    """脚本不存在：说清去哪找、怎么手动加，而不是笼统的 nothing to do。"""
+
+    class Missing(_FakeOrcaCert):
+        state = OrcaLauncherState.MISSING
+
+    res = _trust_orca(monkeypatch, Missing)
+    assert res.exit_code == 0, res.output
+    assert "was not found" in res.output
+    assert "orca-ide-app" in res.output
+    assert "--use-system-trust-store" in res.output
+
+
+def test_trust_orca_explains_a_changed_script(env, monkeypatch):
+    """脚本内容变了、找不到目标行：说明情况并给手动处理办法，不抛栈也不装作成功。"""
+
+    class Changed(_FakeOrcaCert):
+        state = OrcaLauncherState.UNRECOGNIZED
+
+    res = _trust_orca(monkeypatch, Changed)
+    assert res.exit_code == 0, res.output
+    shown = (res.stdout or "") + (res.stderr or "")
+    assert "does not match the expected shape" in shown
+    assert "--use-system-trust-store" in shown
+    assert "Traceback" not in shown
 
 
 def test_up_injects_sibling_route_ports(env, monkeypatch):

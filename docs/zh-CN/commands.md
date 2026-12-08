@@ -13,7 +13,7 @@ devproxy 的全部命令。命名对齐 **docker compose**：项目级操作用 
 | [`init`](#init) | 生成 `devproxy.toml` |
 | [`setup`](#setup) | 部署本地开发环境（Caddy、dnsmasq、DNS、证书、自启） |
 | [`doctor`](#doctor) | 体检：缺什么给什么修复命令 |
-| [`trust`](#trust) | 把 CA 根证书装进系统信任库与 NSS 库 |
+| [`trust`](#trust) | 把 CA 根证书装进系统信任库与 NSS 库（`--orca` 同时给 Orca 桌面端启动脚本打补丁） |
 | [`config`](#config) | 显示当前生效配置 |
 | [`selftest`](#selftest) | 隔离实例端到端自检 |
 | [`run`](#run) | 前台托管 Caddy（没有 systemd 的环境用） |
@@ -217,11 +217,15 @@ devproxy trust --yes
 |---|---|
 | `--yes` | 非交互模式，不询问（需要提权时必须加） |
 | `--allow-ephemeral-trust` | 允许在重定向（`DEVPROXY_*_DIR`）的环境里安装：这种环境的 CA 是一次性的，装进机器信任库只会留下一代垃圾根证书 |
+| `--orca` | 同时给 Orca 桌面端启动脚本（`~/.local/bin/orca-ide-app`）注入 `--use-system-trust-store`，让它的内嵌 Electron 浏览器读取系统信任库；首次写入前保留 `<name>.bak` 备份，幂等 |
 
 **什么时候需要跑**：第一次注册路由后（Caddy 这时才有 CA）。
 **Firefox 不读 NSS 库也不读系统信任库**（默认）—— 需手动导入或开
 `security.enterprise_roots.enabled`，详见
 [DNS 与证书](dns-and-certs.md#证书精确站点块不是通配符)。
+**Orca 的内嵌浏览器（Electron）同样两者都不读** —— 跑 `devproxy trust --orca` 后重启
+Orca 桌面端；启动脚本不存在、或桌面版升级后脚本内容变化找不到目标行时，命令会说明
+实际情况并给出手动改法。
 
 ## config
 

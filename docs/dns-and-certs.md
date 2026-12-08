@@ -122,4 +122,23 @@ side may be perfectly fine).
 The CA root certificate path is `<storage>/pki/authorities/local/root.crt`
 (default `~/.local/share/caddy/pki/authorities/local/root.crt`).
 
+### Orca's embedded browser (Electron) needs separate trust too
+
+Orca's embedded browser is Electron: it verifies certificates against Chromium's
+**built-in public root store** and reads neither the system trust store nor the NSS DB.
+After `devproxy trust`, `curl` and Chrome are fine but local `*.test` sites still show a
+certificate error inside Orca's embedded browser.
+
+`devproxy trust --orca` patches the Orca desktop launcher
+(`~/.local/bin/orca-ide-app`): it adds `--use-system-trust-store` to each exec line
+(before the `"$@"` argument pass-through), keeps a `<name>.bak` backup before the first
+write, and is idempotent. Restart the Orca desktop afterwards. The same switch can be
+added by hand to that launcher; the subcommand just automates it.
+
+The launcher's **path and contents change with the desktop release**, and it may carry
+several exec lines (one per install branch, e.g. official vs local build). When the
+script is missing, unreadable, or no longer has the expected exec line, the command says
+which situation it found and tells you how to add the switch manually -- it never reports
+a silent success. `devproxy setup` prints the same hint when it detects the Orca desktop.
+
 ---

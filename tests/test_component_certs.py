@@ -7,6 +7,7 @@ from typer.testing import CliRunner
 from devproxy.cli import app
 from devproxy.components import certs as certs_module
 from devproxy.components.certs import CertComponent
+from devproxy.components.certs import OrcaLauncherState
 from devproxy.core.config import Config
 from devproxy.core.paths import Paths
 from devproxy.platform.base import Action
@@ -1586,3 +1587,163 @@ def test_apply_refuses_to_remove_a_foreign_legacy_file(tmp_path, monkeypatch):
         comp.apply(comp.plan())
     assert "does not contain this CA" in str(cm.value)
     assert not any(c[:1] == ["rm"] for c in platform.commands)
+
+
+# -- Orca's embedded browser (Electron) --------------------------------------
+
+_ORCA_LAUNCHER = """#!/usr/bin/env bash
+exec "$appdir/AppRun" --ozone-platform-hint=auto --class=orca-ide --remote-debugging-port=0 "$@"
+"""
+
+
+def _orca_launcher(tmp_path, text: str = _ORCA_LAUNCHER) -> Path:
+    launcher = tmp_path / "orca-ide-app"
+    launcher.write_text(text, encoding="utf-8")
+    return launcher
+
+
+def test_orca_note_is_none_without_the_launcher(tmp_path):
+    comp, _platform, _paths = _component(tmp_path)
+    _write_ca(comp.paths)
+    assert comp.orca_browser_note(tmp_path / "missing") is None
+
+
+def test_orca_note_is_quiet_without_a_ca(tmp_path):
+    comp, _platform, _paths = _component(tmp_path)
+    launcher = _orca_launcher(tmp_path)
+    note = comp.orca_browser_note(launcher)
+    assert note is None
+
+
+def test_orca_note_names_the_fix_for_an_unpatched_launcher(tmp_path):
+    comp, _platform, _paths = _component(tmp_path)
+    _write_ca(comp.paths)
+    launcher = _orca_launcher(tmp_path)
+    note = comp.orca_browser_note(launcher)
+    assert note is not None
+    assert "devproxy trust --orca" in note
+
+
+def test_orca_note_is_quiet_once_the_flag_is_there(tmp_path):
+    comp, _platform, _paths = _component(tmp_path)
+    _write_ca(comp.paths)
+    launcher = _orca_launcher(
+        tmp_path, _ORCA_LAUNCHER.replace('"$@"', '--use-system-trust-store "$@"')
+    )
+    assert comp.orca_browser_note(launcher) is None
+
+
+def test_patch_orca_launcher_adds_the_flag_and_keeps_a_backup(tmp_path):
+    comp, _platform, _paths = _component(tmp_path)
+    launcher = _orca_launcher(tmp_path)
+    changed, backup = comp.patch_orca_launcher(launcher)
+    assert changed is True
+    assert backup is not None and backup.is_file()
+    assert backup.read_text(encoding="utf-8") == _ORCA_LAUNCHER
+    assert "--use-system-trust-store" in launcher.read_text(encoding="utf-8")
+
+
+def test_patch_orca_launcher_is_idempotent(tmp_path):
+    comp, _platform, _paths = _component(tmp_path)
+    launcher = _orca_launcher(tmp_path)
+    assert comp.patch_orca_launcher(launcher)[0] is True
+    assert comp.patch_orca_launcher(launcher) == (False, None)
+
+
+def test_patch_orca_launcher_leaves_a_missing_launcher_alone(tmp_path):
+    comp, _platform, _paths = _component(tmp_path)
+    assert comp.patch_orca_launcher(tmp_path / "missing") == (False, None)
+
+
+# -- 兜底：缺失 / 已是最新 / 内容已变，三种「什么都没做」必须能区分 ------------
+
+# 桌面版升级后的另一种 exec 行：其余参数全变了，但参数透传 "$@" 还在
+_REWRITTEN_LAUNCHER = """#!/usr/bin/env bash
+exec "$appdir/AppRun.wrapped" --class=orca-ide "$@"
+"""
+
+# 内容变得连参数透传都没有了：没有可以锚定的位置，只能拒绝并请用户手动改
+_CHANGED_LAUNCHER = """#!/usr/bin/env bash
+exec "$appdir/AppRun" --class=orca-ide --single-argument "$ARGS"
+"""
+
+
+def test_orca_state_distinguishes_missing_from_unrecognized(tmp_path):
+    """脚本缺失与「脚本在但找不到目标行」是两种不同的状态，不能合并成一个 nothing-to-do。"""
+    comp, _platform, _paths = _component(tmp_path)
+    assert comp.orca_launcher_state(tmp_path / "missing") is OrcaLauncherState.MISSING
+    launcher = _orca_launcher(tmp_path, _CHANGED_LAUNCHER)
+    assert comp.orca_launcher_state(launcher) is OrcaLauncherState.UNRECOGNIZED
+
+
+def test_orca_state_reports_an_already_patched_launcher(tmp_path):
+    comp, _platform, _paths = _component(tmp_path)
+    launcher = _orca_launcher(
+        tmp_path, _ORCA_LAUNCHER.replace('"$@"', '--use-system-trust-store "$@"')
+    )
+    assert comp.orca_launcher_state(launcher) is OrcaLauncherState.ALREADY_PATCHED
+
+
+def test_patch_orca_launcher_refuses_a_changed_script_without_touching_it(tmp_path):
+    """找不到 exec 行的参数透传时：不改文件、不产生备份、返回 (False, None)。"""
+    comp, _platform, _paths = _component(tmp_path)
+    launcher = _orca_launcher(tmp_path, _CHANGED_LAUNCHER)
+    assert comp.patch_orca_launcher(launcher) == (False, None)
+    assert launcher.read_text(encoding="utf-8") == _CHANGED_LAUNCHER
+    assert not (tmp_path / "orca-ide-app.bak").exists()
+
+
+def test_orca_note_gives_the_manual_hint_when_the_script_changed(tmp_path):
+    """内容已变时提示手动加开关，而不是把用户引向修不了的 `devproxy trust --orca`。"""
+    comp, _platform, _paths = _component(tmp_path)
+    _write_ca(comp.paths)
+    launcher = _orca_launcher(tmp_path, _CHANGED_LAUNCHER)
+    note = comp.orca_browser_note(launcher)
+    assert note is not None
+    assert "--use-system-trust-store" in note
+    assert "devproxy trust --orca" not in note
+
+
+def test_patch_orca_launcher_handles_a_rewritten_exec_line(tmp_path):
+    """桌面版升级改了 exec 行的其余参数，只要参数透传还在，开关就仍能补上。"""
+    comp, _platform, _paths = _component(tmp_path)
+    launcher = _orca_launcher(tmp_path, _REWRITTEN_LAUNCHER)
+    changed, backup = comp.patch_orca_launcher(launcher)
+    assert changed is True
+    assert '--use-system-trust-store "$@"' in launcher.read_text(encoding="utf-8")
+    assert backup is not None
+    assert backup.read_text(encoding="utf-8") == _REWRITTEN_LAUNCHER
+
+
+def test_patch_orca_launcher_does_not_overwrite_an_existing_backup(tmp_path):
+    """备份只在首次写入前生成；已存在的 .bak 永不覆盖，最初的原文保持可恢复。"""
+    comp, _platform, _paths = _component(tmp_path)
+    launcher = _orca_launcher(tmp_path)
+    backup = tmp_path / "orca-ide-app.bak"
+    backup.write_text("OLDER ORIGINAL\n", encoding="utf-8")
+    changed, patched_to = comp.patch_orca_launcher(launcher)
+    assert changed is True
+    assert patched_to == backup
+    assert backup.read_text(encoding="utf-8") == "OLDER ORIGINAL\n"
+
+
+# 真实 launcher 可能有两个 exec 分支（官方版 / 本地构建版），其中一个可能已被手工改过
+_MULTI_BRANCH_LAUNCHER = """#!/usr/bin/env bash
+if [ "${USE_LOCAL:-0}" = 1 ]; then
+\texec "$appdir/AppRun" --class=orca-ide --use-system-trust-store "$@"
+fi
+exec "$appdir/AppRun" --class=orca-ide "$@"
+"""
+
+
+def test_patch_orca_launcher_covers_every_exec_branch(tmp_path):
+    """只给缺开关的 exec 分支补上，已注入的分支不重复插入。"""
+    comp, _platform, _paths = _component(tmp_path)
+    launcher = _orca_launcher(tmp_path, _MULTI_BRANCH_LAUNCHER)
+    assert comp.orca_launcher_state(launcher) is OrcaLauncherState.PATCHABLE
+    changed, backup = comp.patch_orca_launcher(launcher)
+    assert changed is True
+    text = launcher.read_text(encoding="utf-8")
+    assert text.count("--use-system-trust-store") == 2
+    assert "--use-system-trust-store --use-system-trust-store" not in text
+    assert comp.orca_launcher_state(launcher) is OrcaLauncherState.ALREADY_PATCHED
