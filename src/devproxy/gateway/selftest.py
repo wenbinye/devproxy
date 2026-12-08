@@ -26,11 +26,11 @@ import tempfile
 import threading
 import time
 import urllib.error
-import urllib.request
 from dataclasses import dataclass
 from dataclasses import field
 from pathlib import Path
 
+from devproxy.gateway.caddy import DIRECT_OPENER
 from devproxy.gateway.caddy import MainCaddyfileSpec
 from devproxy.gateway.caddy import build_main_caddyfile
 from devproxy.gateway.routes import Route
@@ -151,10 +151,12 @@ def _wait_admin(base: str, expected_storage: str, timeout: float = 15.0) -> bool
     else's config. storage is unique to the sandbox, so use it for identity
     verification.
     """
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         try:
-            with urllib.request.urlopen(base + "/config/", timeout=2) as r:
+            # Same direct connection as CaddyAdmin: a developer's http_proxy must
+            # not swallow the localhost admin request and mask the real cause.
+            with DIRECT_OPENER.open(base + "/config/", timeout=2) as r:
                 if r.status == 200:
                     body = json.loads(r.read())
                     if _storage_root(body) == expected_storage:

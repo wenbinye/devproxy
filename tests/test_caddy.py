@@ -303,3 +303,37 @@ def test_caddy_token_quotes_metacharacters_and_keeps_simple_tokens():
     assert _caddy_token('a"b') == '"a\\"b"'
     assert _caddy_token("/a{b") == '"/a{b"'
     assert _caddy_token("") == '""'
+
+
+def test_admin_probe_bypasses_http_proxy(monkeypatch):
+    """http_proxy 指向不可达代理时，Admin 探活仍必须直连本地（评审已复现的劫持）。
+
+    urllib 默认 opener 会读 http_proxy：代理不可达时 api() 全部变 (0, None)，
+    up/sync/expose 以「Caddy is not running」exit 3，真因不可见。空 ProxyHandler
+    强制直连，环境里不设 NO_PROXY 也要生效。
+    """
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:1")
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
+    monkeypatch.setenv("https_proxy", "http://127.0.0.1:1")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+
+    srv, base = _stub_admin()
+    try:
+        admin = CaddyAdmin(base=base, timeout=2.0)
+        assert admin.is_alive() is True, (
+            "an unreachable http_proxy must not turn a live local admin into 'not running'"
+        )
+        code, body = admin.api("GET", "/config/")
+        assert code == 200 and body == {"ok": True}
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_selftest_uses_the_same_proxy_free_opener():
+    """selftest 的 admin 探活与 CaddyAdmin 共用直连 opener（同一处劫持面）。"""
+    from devproxy.gateway import caddy as caddy_mod
+    from devproxy.gateway import selftest as selftest_mod
+
+    assert selftest_mod.DIRECT_OPENER is caddy_mod.DIRECT_OPENER
