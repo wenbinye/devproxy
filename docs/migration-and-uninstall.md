@@ -97,6 +97,19 @@ extra steps appear, then goes to the final confirmation.
 `config.caddy_bin_path`. Note that the last one defaults to `~/.local/bin/caddy` — if you
 installed caddy yourself, this step deletes it too.
 
+**Guards against wiping the wrong tree**:
+
+- In a redirected (`DEVPROXY_*_DIR`) environment, `uninstall` refuses (exit 4) when the
+  plan would touch machine-wide targets that the redirect does **not** cover (service
+  units, DNS drop-ins, the system CA) and lists them first. `--dry-run` still previews;
+  `--allow-ephemeral-trust` opts in explicitly. `setup` applies the same rule **before**
+  a legacy migration, so a sandbox run can never rewrite the real `caddy.service`.
+- With `--purge`, a `storage` / `caddy_bin` from `config.toml` that resolves to the
+  filesystem root, the home directory, its parent, a relative path, or a too-shallow
+  path aborts the plan with a readable error, and nothing is deleted.
+- Every deleted target is reported with its absolute path in the apply output, so the
+  removal stays auditable.
+
 **On a machine that was migrated**: uninstall does not restore the legacy environment
 automatically. The original `caddy.service` and `Caddyfile` are in
 `backups/<timestamp>/`, and the tool prints the path at the end; to return to the

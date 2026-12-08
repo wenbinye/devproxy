@@ -54,6 +54,25 @@
 
 ### 修复
 
+- **重定向环境下的 `setup` 不再先跑完 legacy 迁移再拒绝。** 迁移读的是**真实**的
+  `~/.config/systemd/user/caddy.service`（`DEVPROXY_*_DIR` 不会重定向它），所以在
+  沙箱目录 + 机器上有手写 legacy unit 时，`setup --yes` 过去会先备份、改写并重启真实
+  unit，然后才以退出码 4 结束。现在检查提前到迁移之前，提示里给出真实 unit 路径；
+  `--allow-ephemeral-trust` 仍可显式放行，没有 legacy unit 的隔离运行不受影响。
+  **`uninstall` 补上了同款守卫**：计划会触碰重定向覆盖不到的机器级目标（服务单元、
+  DNS drop-in、系统 CA）时，先逐项列出再拒绝（退出码 4）；`--dry-run` 仍可预览。
+
+- **项目模式 `devproxy down` 只停本 `devproxy.toml` 注册的路由。** 此前只按名字匹配，
+  在项目 B 里停 `web` 会连带删掉项目 A 正在跑的 `web` 记录、**并向它的进程组发
+  SIGTERM** —— 与文档里「别的项目的路由不会被碰」相反。现在要求路由的 `source`
+  指向本项目的配置文件（与 `sync` 的 prune 同一规则）；手动路由（`source` 为空）保持不动。
+
+- **`uninstall --purge` 拒绝危险的 `storage` / `caddy_bin` 路径。** 这两项来自
+  `config.toml`，此前只校验「是字符串」：写错成 `/`、`~`、`/home`、相对路径或挂载点，
+  递归删除会误伤无关目录。现在文件系统根、用户主目录、主目录的父目录、相对路径与
+  层级过浅的路径都会以可读错误拒绝，不做任何删除；删除执行时每个目标都会打印实际
+  删除的绝对路径。
+
 - **`setup` / `trust` 在重定向环境下拒绝执行机器级步骤。** `DEVPROXY_CONFIG_DIR` /
   `DEVPROXY_STATE_DIR` / `DEVPROXY_DATA_DIR` 这几个环境变量会把存储重定向到临时目录
   （测试、agent 的一次性运行），而新初始化的 Caddy storage 会签发一棵**全新的根 CA**

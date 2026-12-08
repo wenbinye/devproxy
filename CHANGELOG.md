@@ -64,6 +64,29 @@ User-visible changes to devproxy. The format follows
 
 ### Fixed
 
+- **A redirected-environment `setup` no longer runs the legacy migration before refusing.**
+  The migration reads the **real** `~/.config/systemd/user/caddy.service` (the
+  `DEVPROXY_*_DIR` variables do not redirect it), so in a sandbox tree with a hand-written
+  legacy unit, `setup --yes` used to back up, rewrite, and restart the real unit and only
+  then exit 4. The check now runs before the migration and names the real unit path;
+  `--allow-ephemeral-trust` still opts in, and isolated runs without a legacy unit are
+  unaffected. **`uninstall` gained the same guard**: it refuses (exit 4) when the plan
+  would touch machine-wide targets that the redirection does not cover (service units,
+  DNS drop-ins, system CA) and lists them; `--dry-run` still previews.
+
+- **Project-mode `devproxy down` only stops routes registered from that `devproxy.toml`.**
+  It matched routes by name alone, so stopping project B's `web` also removed project A's
+  running `web` **and sent SIGTERM to its process group** -- contrary to the documented
+  "other projects' routes are never touched". The route's `source` must now point at this
+  project file (same rule `sync`'s prune uses); manual routes (`source` unset) stay alone.
+
+- **`uninstall --purge` refuses dangerous `storage` / `caddy_bin` paths.** Both come from
+  `config.toml`, which only checked that they were strings: a typo (`/`, `~`, `/home`, a
+  relative path, a mount point) made the recursive delete wipe an unrelated tree. The
+  filesystem root, the home directory, its parent, relative paths, and too-shallow paths
+  are now refused with a readable error and nothing is deleted; every deleted target is
+  printed with its absolute path in the apply output.
+
 - **`setup` / `trust` refuse to run machine-wide steps in a redirected environment.** The
   `DEVPROXY_CONFIG_DIR` / `DEVPROXY_STATE_DIR` / `DEVPROXY_DATA_DIR` env vars redirect the
   storage into a temporary tree (tests, one-off agent runs), and a fresh Caddy storage

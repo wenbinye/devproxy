@@ -577,6 +577,82 @@ def test_plan_purge_deletes_storage_backups_and_binary(paths, tmp_path):
     assert config.caddy_bin_path in deleted
 
 
+def _purge_plan(paths, tmp_path, platform, *, storage=None, caddy_bin=None):
+    from dataclasses import replace
+
+    config = make_config(paths)
+    overrides = {}
+    if storage is not None:
+        overrides["storage"] = storage
+    if caddy_bin is not None:
+        overrides["caddy_bin"] = caddy_bin
+    config = replace(config, **overrides)
+    return build_plan(
+        platform,
+        paths,
+        config,
+        purge=True,
+        remove_ca=False,
+        targets=make_targets(tmp_path),
+    )
+
+
+def test_plan_purge_refuses_the_filesystem_root(paths, tmp_path):
+    with pytest.raises(RuntimeError) as cm:
+        _purge_plan(paths, tmp_path, FakePlatform(), storage="/")
+    message = str(cm.value)
+    assert "filesystem root" in message
+    assert "nothing was deleted" in message
+
+
+def test_plan_purge_refuses_the_home_directory(paths, tmp_path):
+    with pytest.raises(RuntimeError) as cm:
+        _purge_plan(paths, tmp_path, FakePlatform(), storage="~")
+    assert "home directory" in str(cm.value)
+
+
+def test_plan_purge_refuses_a_too_shallow_path(paths, tmp_path):
+    with pytest.raises(RuntimeError) as cm:
+        _purge_plan(paths, tmp_path, FakePlatform(), caddy_bin="/home")
+    assert "too shallow" in str(cm.value)
+
+
+def test_plan_purge_refuses_a_relative_path(paths, tmp_path):
+    with pytest.raises(RuntimeError) as cm:
+        _purge_plan(paths, tmp_path, FakePlatform(), storage="relative/caddy")
+    assert "relative path" in str(cm.value)
+
+
+def test_plan_purge_accepts_a_deep_custom_path(paths, tmp_path):
+    """用户目录下足够深的自定义 storage 仍可删：护栏只拦危险路径，不拦正常用法。"""
+    platform = FakePlatform()
+    custom = tmp_path / "deep" / "custom-storage"
+    custom.mkdir(parents=True)
+    plan = _purge_plan(paths, tmp_path, platform, storage=str(custom))
+    assert custom in delete_paths(plan)
+
+
+def test_apply_reports_the_deleted_absolute_path(paths, tmp_path):
+    """执行删除时把实际删除的绝对路径写进结果，便于审计。"""
+    platform = FakePlatform()
+    config = make_config(paths)
+    config.storage_path.mkdir(parents=True)
+    (config.storage_path / "site.crt").write_text("x", encoding="utf-8")
+    plan = build_plan(
+        platform,
+        paths,
+        config,
+        purge=True,
+        remove_ca=False,
+        targets=make_targets(tmp_path),
+    )
+    results = apply_plan(plan)
+    storage_results = [r for r in results if "Caddy storage" in r.description]
+    assert storage_results and storage_results[0].ok
+    assert storage_results[0].detail.startswith("deleted ")
+    assert str(config.storage_path) in storage_results[0].detail
+
+
 def test_plan_default_keeps_user_assets(paths, tmp_path):
     platform = FakePlatform()
     config = make_config(paths)

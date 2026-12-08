@@ -278,10 +278,17 @@ devproxy uninstall               # 交互确认后执行
 | `--yes` | 非交互模式，不询问 |
 | `--purge` | 直接删除 Caddy 存储、备份目录与下载的 caddy 二进制（不给就在交互时问） |
 | `--remove-ca` | 直接卸载 CA（不给就在交互时问；迁移来的 CA 默认保留） |
+| `--allow-ephemeral-trust` | 允许在重定向（`DEVPROXY_*_DIR`）的环境里卸载机器级目标 |
 
 **默认保守**：只删工具自己的东西（服务、单元、DNS 路由、状态文件），
 保留你的 `sites.caddy`、`config.toml`、Caddy 存储、备份目录、linger。
 详见 [迁移、回滚与卸载](migration-and-uninstall.md)。
+
+**防误删护栏**：在重定向（`DEVPROXY_*_DIR`）环境里，如果计划会触碰**不会跟着重定向**的
+机器级目标（服务单元、DNS drop-in、系统 CA），uninstall 会逐项列出并拒绝（退出码 4）；
+`--dry-run` 仍可预览。加 `--purge` 时，`config.toml` 里的 `storage` / `caddy_bin` 若解析到
+文件系统根、用户主目录、主目录的父目录、相对路径或层级过浅的路径，会被拒绝并说明原因，
+不做任何删除；删除执行时每个目标都会打印实际删除的绝对路径。
 
 ## shell 补全
 

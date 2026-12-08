@@ -407,11 +407,49 @@ def _plan_state_files(plan: UninstallPlan, paths: Paths) -> None:
         )
 
 
+def _refuse_dangerous_purge_target(label: str, path: Path) -> None:
+    """Refuse to purge a path that cannot plausibly be the tool's own tree.
+
+    ``storage`` and ``caddy_bin`` come straight from config.toml, which only
+    checks that they are strings: one typo ("/", "~", "/home", a mount point,
+    a relative path) would make ``uninstall --purge`` recursively delete it,
+    irreversibly. The path is resolved first (a symlink must not smuggle a
+    dangerous target in), then the filesystem root, the home directory, its
+    parent, and anything too shallow to be tool-owned are refused.
+    """
+    expanded = path.expanduser()
+    if not expanded.is_absolute():
+        raise RuntimeError(
+            f"refusing to purge {label} {expanded!s}: it is a relative path "
+            "(write an absolute path for storage / caddy_bin in config.toml); "
+            "nothing was deleted"
+        )
+    resolved = expanded.resolve()
+    home = Path.home().resolve()
+    reason = None
+    if resolved == Path(resolved.anchor):
+        reason = "it is the filesystem root"
+    elif resolved == home:
+        reason = "it is the home directory"
+    elif resolved == home.parent:
+        reason = "it is the parent of the home directory"
+    elif len(resolved.parts) < 3:
+        reason = "the path is too shallow to be a tool-owned directory"
+    if reason is not None:
+        raise RuntimeError(
+            f"refusing to purge {label} {resolved}: {reason}; "
+            "check storage / caddy_bin in config.toml (nothing was deleted)"
+        )
+
+
 def _plan_purge(plan: UninstallPlan, paths: Paths, config: Config, *, purge: bool) -> None:
     """Delete only when "wipe storage too" is selected: Caddy storage, backup directory, downloaded caddy binary."""
     if not purge:
         return
     storage = config.storage_path
+    # Guard before planning any delete: a bad config value must abort the whole
+    # plan (the CLI turns the error into a readable message), never a partial wipe.
+    _refuse_dangerous_purge_target("Caddy storage", storage)
     if storage.exists() or storage.is_symlink():
         plan.actions.append(
             Action(
@@ -434,6 +472,7 @@ def _plan_purge(plan: UninstallPlan, paths: Paths, config: Config, *, purge: boo
             )
         )
     binary = config.caddy_bin_path
+    _refuse_dangerous_purge_target("the caddy binary", binary)
     if binary.exists() or binary.is_symlink():
         plan.actions.append(
             Action(
@@ -543,28 +582,32 @@ def _apply_one(platform: Platform, plan: UninstallPlan, action: Action) -> str:
 
 
 def _delete_path(platform: Platform, path: Path | None, privileged: bool) -> str:
-    """Delete a file or a tool-owned directory.
+    """Delete a file or a tool-owned directory; report the absolute path that was removed.
 
     Privileged deletion always uses `rm -rf`: callers only pass system paths
     (DNS drop-ins). Non-privileged deletion checks for symlinks first to avoid
     `rmtree` following a link and deleting elsewhere.
+
+    The returned detail is the resolved absolute target, so the apply output
+    keeps an auditable record of exactly what disappeared.
     """
     if path is None:
         raise RuntimeError("delete action is missing path")
+    target = path.expanduser()
     if privileged:
-        code, msg = platform.privilege().run(["rm", "-rf", "--", str(path)])
+        code, msg = platform.privilege().run(["rm", "-rf", "--", str(target)])
         if code != 0:
-            raise RuntimeError(f"failed to delete {path}: {msg}")
-        return ""
-    if path.is_symlink() or path.is_file():
-        path.unlink(missing_ok=True)
-        return ""
-    if path.is_dir():
+            raise RuntimeError(f"failed to delete {target}: {msg}")
+        return f"deleted {target}"
+    if target.is_symlink() or target.is_file():
+        target.unlink(missing_ok=True)
+        return f"deleted {target}"
+    if target.is_dir():
         try:
-            shutil.rmtree(path)
+            shutil.rmtree(target)
         except FileNotFoundError:
             pass
-    return ""
+    return f"deleted {target}"
 
 
 def _remove_nss_ca(platform: Platform, ca: Path, nss: Path, nickname: str | None) -> str:

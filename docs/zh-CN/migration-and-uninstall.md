@@ -81,6 +81,16 @@ devproxy uninstall --yes       # 非交互（CI / 脚本）必须加，否则退
 `~/.local/share/caddy`、`backups/`、`config.caddy_bin_path`。
 注意最后一项默认是 `~/.local/bin/caddy` —— 如果你自己装过 caddy，这一步会把它一起删掉。
 
+**防误删护栏**：
+
+- 在重定向（`DEVPROXY_*_DIR`）环境里，如果计划会触碰**不会跟着重定向**的机器级目标
+  （服务单元、DNS drop-in、系统 CA），`uninstall` 会先逐项列出再拒绝（退出码 4）。
+  `--dry-run` 仍可预览；`--allow-ephemeral-trust` 是显式逃生门。`setup` 在 legacy 迁移
+  **之前**应用同一规则，所以沙箱运行不可能改写真实的 `caddy.service`。
+- 加 `--purge` 时，`config.toml` 里的 `storage` / `caddy_bin` 若解析到文件系统根、用户
+  主目录、主目录的父目录、相对路径或层级过浅的路径，会以可读错误中止计划，不做任何删除。
+- 删除执行时每个目标都会打印实际删除的绝对路径，删除行为可审计。
+
 **迁移过的机器**：卸载不会自动还原遗留环境。原始 `caddy.service` 与 `Caddyfile` 在
 `backups/<时间戳>/` 里，工具会在结尾把路径打出来；要回到迁移前的状态用
 `devproxy setup --rollback <目录>`。备份默认保留，所以「先卸载、再回滚」也能恢复；
