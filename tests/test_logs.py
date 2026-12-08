@@ -506,3 +506,27 @@ def test_logs_edit_reports_missing_editor(log_dir, monkeypatch):
     result = _invoke(["logs", "myapp", "--edit"])
     assert result.exit_code == 1, result.output
     assert "vim" in result.output
+
+
+# -- permissions ---------------------------------------------------------
+
+
+def test_log_file_is_created_with_mode_0600(tmp_path):
+    """应用日志回显 argv 与环境变量（可能带 token）：创建即 0600。"""
+    log = tmp_path / "svc.log"
+    writer = RotatingLogWriter(log)
+    writer.write(b"hello\n")
+    writer.close()
+    mode = log.stat().st_mode & 0o777
+    assert mode == 0o600, f"the app log must be user-private, got {oct(mode)}"
+
+
+def test_log_file_tightens_an_existing_loose_file(tmp_path):
+    log = tmp_path / "svc.log"
+    log.write_text("old\n", encoding="utf-8")
+    log.chmod(0o644)
+    writer = RotatingLogWriter(log)
+    writer.write(b"more\n")
+    writer.close()
+    mode = log.stat().st_mode & 0o777
+    assert mode == 0o600, f"a looser existing log must be tightened, got {oct(mode)}"

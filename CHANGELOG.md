@@ -62,7 +62,54 @@ User-visible changes to devproxy. The format follows
   `127.0.0.1:<port>`, i.e. the same number as the `PORT` column next to it. Dropping it
   makes room for the PID column without truncating the rest of the table.
 
+- **Project-mode `devproxy ls` filters by registration source** (the same rule `down` and
+  `prune` apply): only routes registered from this `devproxy.toml` are listed, so another
+  project's same-name route no longer masquerades as this project's, and this project's
+  manual `up` routes are not misattributed. Routes that do not belong to the project are
+  summarized below the table (`N other route(s) ... hidden`) instead of vanishing silently;
+  outside a project every route is still listed.
+
+- **The redirected-environment guard now also covers `trust --orca` and real NSS writes,
+  and the definition of "sandbox" gained a config dimension.** `trust --orca` used to patch
+  the real `~/.local/bin/orca-ide-app` *before* the guard ran; it now runs after it, and is
+  refused (exit 4) in a redirected environment unless `--allow-ephemeral-trust` is given.
+  Non-privileged NSS repairs are equally covered: when the NSS DB sits outside the
+  redirected tree, `trust` refuses even when no step needs sudo. `ephemeral_environment()`
+  additionally treats an effective `config.storage_path` that differs from the machine
+  default **and** resolves under the system temp directory as a sandbox; a persistent
+  custom storage elsewhere is unaffected.
+
+- **`routes.json` and the app logs are now mode 0600**: the route table records every
+  app's full command argv, and the logs echo argv and environment -- both can carry
+  tokens. Fresh files are created 0600; an existing looser file is tightened on the next
+  write (tightening is safe).
+
+- **The Caddy Admin API probe bypasses `http_proxy`**: it always talks to a local
+  address, and an unreachable developer proxy used to turn every `up` / `sync` /
+  `expose` into "Caddy is not running" (exit 3) with the real cause invisible. The
+  selftest's admin wait uses the same direct connection.
+
 ### Fixed
+
+- **`devproxy prune` (and `up --prune` / `sync --prune`) no longer delete records that
+  came back during the confirmation window.** The stale classification ran before the
+  question, and the removal matched by name -- a route re-upped while the confirmation
+  was on screen was deleted anyway. The removal now re-validates every record inside the
+  store transaction (`devproxy prune` re-runs the staleness checks; `prune_routes`
+  compares the record against the confirmed snapshot) and reports what it skipped.
+
+- **A malformed `health_check` URL is rejected at declaration time.** `http://127.0.0.1:abc/x`
+  and `http://[::1` passed the prefix check and blew up inside `probe()` -- the foreground
+  `up` with a traceback, a project-mode worker silently. `devproxy.toml` parsing and the
+  CLI option now both refuse them with the usual usage/config error. The readiness wait
+  also switched to the monotonic clock (a wall-clock jump no longer skews the timeout),
+  and the probe reads at most 4 KiB of the response body instead of draining an
+  unbounded download.
+
+- **Empty `DEVPROXY_*_DIR` values count as unset everywhere.** `default_paths()` read
+  `config_dir` / `data_dir` with `os.environ.get(var, default)`, so an empty value
+  became `Path("")` -- the current working directory; `state_dir` and the ephemeral
+  check already treated `""` as unset. All of them now agree.
 
 - **A redirected-environment `setup` no longer runs the legacy migration before refusing.**
   The migration reads the **real** `~/.config/systemd/user/caddy.service` (the
@@ -86,7 +133,9 @@ User-visible changes to devproxy. The format follows
   filesystem root, the home directory, its parent, **every direct child of the home
   directory** (`~/Documents`, `~/Downloads`), relative paths, and too-shallow paths
   are now refused with a readable error and nothing is deleted; every deleted target is
-  printed with its absolute path in the apply output.
+  printed with its **resolved** absolute path in the apply output, and an `rmtree` that
+  fails halfway is reported as `partially deleted <path>: <reason>` instead of a bare
+  failure message.
 
 - **`setup` / `trust` refuse to run machine-wide steps in a redirected environment.** The
   `DEVPROXY_CONFIG_DIR` / `DEVPROXY_STATE_DIR` / `DEVPROXY_DATA_DIR` env vars redirect the

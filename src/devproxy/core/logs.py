@@ -87,6 +87,13 @@ class RotatingLogWriter:
         self._handle = open(
             self.path, "ab"
         )  # Append mode: concurrent writers do not truncate each other
+        try:
+            # App logs echo the app's argv and environment (tokens included):
+            # keep them user-private. chmod on every open also tightens an
+            # older, looser file; failure to chmod must not break logging.
+            os.chmod(self.path, 0o600)
+        except OSError:
+            pass
 
     def write(self, data: bytes) -> None:
         if self._handle is None or not data:

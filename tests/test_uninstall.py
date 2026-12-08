@@ -1250,3 +1250,19 @@ def test_delete_path_reports_a_partial_rmtree_failure(paths, tmp_path, monkeypat
     monkeypatch.setattr(uninstall_mod.shutil, "rmtree", rmtree_then_vanish)
     detail = uninstall_mod._delete_path(platform, gone, privileged=False)
     assert detail.startswith("deleted ")
+
+
+def test_delete_path_reports_the_resolved_target_of_a_symlink(paths, tmp_path):
+    """symlink 目标被删时，审计输出 resolve 后的真实路径，而不是链接路径。"""
+    platform = FakePlatform()
+    real_dir = tmp_path / "real" / "logs"
+    real_dir.mkdir(parents=True)
+    (real_dir / "app.log").write_text("x", encoding="utf-8")
+    link = tmp_path / "logs-link"
+    link.symlink_to(real_dir)
+
+    detail = uninstall_mod._delete_path(platform, link, privileged=False)
+    assert detail == f"deleted {real_dir.resolve()}"
+    assert not link.is_symlink(), (
+        "the link itself is removed (write-through would delete elsewhere)"
+    )

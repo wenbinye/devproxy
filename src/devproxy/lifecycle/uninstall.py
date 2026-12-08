@@ -586,26 +586,29 @@ def _apply_one(platform: Platform, plan: UninstallPlan, action: Action) -> str:
 
 
 def _delete_path(platform: Platform, path: Path | None, privileged: bool) -> str:
-    """Delete a file or a tool-owned directory; report the absolute path that was removed.
+    """Delete a file or a tool-owned directory; report the resolved absolute path that was removed.
 
     Privileged deletion always uses `rm -rf`: callers only pass system paths
     (DNS drop-ins). Non-privileged deletion checks for symlinks first to avoid
     `rmtree` following a link and deleting elsewhere.
 
-    The returned detail is the resolved absolute target, so the apply output
-    keeps an auditable record of exactly what disappeared.
+    The returned detail is the **resolved** absolute target (the purge guard
+    already resolved the same way), so the audit record names what was really
+    deleted -- when the target is a symlink, that is the link's destination,
+    which is exactly what "what disappeared here" should answer.
     """
     if path is None:
         raise RuntimeError("delete action is missing path")
     target = path.expanduser()
+    resolved = target.resolve()
     if privileged:
         code, msg = platform.privilege().run(["rm", "-rf", "--", str(target)])
         if code != 0:
-            raise RuntimeError(f"failed to delete {target}: {msg}")
-        return f"deleted {target}"
+            raise RuntimeError(f"failed to delete {resolved}: {msg}")
+        return f"deleted {resolved}"
     if target.is_symlink() or target.is_file():
         target.unlink(missing_ok=True)
-        return f"deleted {target}"
+        return f"deleted {resolved}"
     if target.is_dir():
         try:
             shutil.rmtree(target)
@@ -616,9 +619,9 @@ def _delete_path(platform: Platform, path: Path | None, privileged: bool) -> str
                 # rmtree can fail halfway (some entries removed, some left):
                 # report both what was aimed at and why it stopped, so the
                 # user knows the tree is only partially gone
-                raise RuntimeError(f"partially deleted {target}: {e}") from e
-            return f"deleted {target}"
-    return f"deleted {target}"
+                raise RuntimeError(f"partially deleted {resolved}: {e}") from e
+            return f"deleted {resolved}"
+    return f"deleted {resolved}"
 
 
 def _remove_nss_ca(platform: Platform, ca: Path, nss: Path, nickname: str | None) -> str:

@@ -52,7 +52,43 @@
 - **`devproxy ls` 不再打印 `UPSTREAM` 列**：它恒为 `127.0.0.1:<端口>`，也就是紧挨着
   那一列 `PORT` 里的同一个数字。去掉它正好给 PID 列腾出空间，表格不必再被截断。
 
+- **项目模式 `devproxy ls` 按注册来源过滤**（与 `down` / `prune` 同一规则）：只列出
+  由本项目 `devproxy.toml` 注册的路由，别的项目的同名路由不再冒充本项目，本目录手动
+  `up` 的路由也不会被错误归属；不属于本项目的路由在表格下方汇总一行
+  （`N other route(s) ... hidden`），不再悄悄消失。项目目录之外仍列出全部路由。
+
+- **`trust` 的隔离守卫覆盖 `--orca` 与真实 NSS 写入，且「沙箱」判定增加 config 维度。**
+  `trust --orca` 过去在守卫之前就改写真实 `~/.local/bin/orca-ide-app`；现在补丁挪到
+  守卫之后，重定向环境下会被拒绝（退出码 4），除非显式 `--allow-ephemeral-trust`。
+  非特权的 NSS 修复动作同样被覆盖：NSS DB 在重定向树之外时，即使没有任何需要 sudo
+  的步骤，`trust` 也会拒绝。`ephemeral_environment()` 额外把「与机器默认值不同 **且**
+  解析后落在系统临时目录下」的 `config.storage_path` 视为沙箱；临时目录之外的持久
+  自定义 storage 不受影响。
+
+- **`routes.json` 与应用日志收紧为 0600**：路由表记录每个应用的完整 argv，日志回显
+  argv 与环境变量 —— 两者都可能带 token。新文件创建即 0600；已存在的更宽松文件在
+  下一次写入时收紧（收紧是安全的）。
+
+- **Caddy Admin API 探活绕过 `http_proxy`**：它永远访问本地地址，而代理不可达时会把
+  每一次 `up` / `sync` / `expose` 变成「Caddy is not running」（退出码 3），真因不可见。
+  selftest 的 admin 等待使用同一条直连通道。
+
 ### 修复
+
+- **`devproxy prune`（以及 `up --prune` / `sync --prune`）不再删除确认窗口里复活的
+  记录。** 失效分类发生在提问之前，删除按名字匹配——确认期间被重新 `up` 的路由照样
+  被删。现在删除在存储事务内逐条重验（`devproxy prune` 重跑失效判定；`prune_routes`
+  与确认时的记录快照比对），跳过的记录如实输出原因。
+
+- **畸形的 `health_check` URL 在声明处即被拒绝。** `http://127.0.0.1:abc/x` 与
+  `http://[::1` 能通过前缀校验，然后在 `probe()` 里炸出裸 ValueError——前台 `up`
+  直接 traceback，项目模式 worker 静默退出。现在 `devproxy.toml` 解析与 CLI 选项都按
+  既有的 usage/config 错误拒绝；就绪等待改用单调时钟（墙钟跳变不再影响超时窗口），
+  探测最多读取 4 KiB 响应体，不再无上限下载。
+
+- **空的 `DEVPROXY_*_DIR` 值在所有地方都视为未设置。** `default_paths()` 读
+  `config_dir` / `data_dir` 用的是 `os.environ.get(var, default)`，空串会变成
+  `Path("")`——当前工作目录；`state_dir` 与隔离判定早已把 `""` 当未设置。现在全部一致。
 
 - **重定向环境下的 `setup` 不再先跑完 legacy 迁移再拒绝。** 迁移读的是**真实**的
   `~/.config/systemd/user/caddy.service`（`DEVPROXY_*_DIR` 不会重定向它），所以在
@@ -71,7 +107,9 @@
   `config.toml`，此前只校验「是字符串」：写错成 `/`、`~`、`/home`、相对路径或挂载点，
   递归删除会误伤无关目录。现在文件系统根、用户主目录、主目录的父目录、**家目录的
   全部直接子目录**（`~/Documents`、`~/Downloads`）、相对路径与层级过浅的路径都会以
-  可读错误拒绝，不做任何删除；删除执行时每个目标都会打印实际删除的绝对路径。
+  可读错误拒绝，不做任何删除；删除执行时每个目标都会打印 **resolve 后**的实际绝对
+  路径，`rmtree` 中途失败会如实报告 `partially deleted <路径>: <原因>`，而不是一条
+  干巴巴的失败消息。
 
 - **`setup` / `trust` 在重定向环境下拒绝执行机器级步骤。** `DEVPROXY_CONFIG_DIR` /
   `DEVPROXY_STATE_DIR` / `DEVPROXY_DATA_DIR` 这几个环境变量会把存储重定向到临时目录

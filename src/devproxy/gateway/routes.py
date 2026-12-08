@@ -153,6 +153,11 @@ def atomic_write(path: Path, content: str) -> None:
             f.write(content)
             f.flush()
             os.fsync(f.fileno())
+        # routes.json records the full command argv of every app -- argv can
+        # carry tokens and passwords, so the table is user-private. chmod on
+        # the temp file: a fresh table starts at 0600, and replacing an older,
+        # looser file tightens it in the same step.
+        os.chmod(tmp, 0o600)
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)

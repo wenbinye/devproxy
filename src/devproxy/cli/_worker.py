@@ -58,6 +58,12 @@ class _LogProxy:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with self.path.open("a", encoding="utf-8", errors="replace") as handle:
                 handle.write(data)
+            try:
+                # Same rule as the route log: the log echoes argv/env, keep it
+                # user-private (and tighten an older, looser file)
+                os.chmod(self.path, 0o600)
+            except OSError:
+                pass
         except OSError:
             pass  # a failed log write must not take the worker down
         return len(data)

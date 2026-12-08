@@ -205,3 +205,23 @@ def test_mutate_rolls_back_when_json_save_fails(paths, monkeypatch):
     assert "rolled back" in str(cm.value)
     assert paths.routes_json.read_text() == before_json
     assert "second.test" not in paths.routes_caddy.read_text()
+
+
+def test_routes_json_is_written_with_mode_0600(paths):
+    """routes.json 记录每个应用的完整 argv（可能带 token）：创建即 0600。"""
+    store = _store(paths)
+    route = _route("codeup")
+    store.mutate(lambda t: t.upsert(route))
+    mode = paths.routes_json.stat().st_mode & 0o777
+    assert mode == 0o600, f"routes.json must be user-private, got {oct(mode)}"
+
+
+def test_routes_json_tightens_an_existing_loose_file(paths):
+    """已有 0644 的 routes.json 再写一次后收紧为 0600（收紧是安全的）。"""
+    paths.routes_json.parent.mkdir(parents=True, exist_ok=True)
+    paths.routes_json.write_text("{}", encoding="utf-8")
+    paths.routes_json.chmod(0o644)
+    store = _store(paths)
+    store.mutate(lambda t: t.upsert(_route("codeup")))
+    mode = paths.routes_json.stat().st_mode & 0o777
+    assert mode == 0o600, f"a looser existing file must be tightened, got {oct(mode)}"
