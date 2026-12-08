@@ -617,6 +617,26 @@ def test_plan_purge_refuses_a_too_shallow_path(paths, tmp_path):
     assert "too shallow" in str(cm.value)
 
 
+def test_plan_purge_refuses_a_direct_child_of_the_home_directory(paths, tmp_path):
+    """~/Documents、~/Downloads 这类家目录直接子目录是配置笔误的高发区，一并拒绝。"""
+    with pytest.raises(RuntimeError) as cm:
+        _purge_plan(paths, tmp_path, FakePlatform(), storage=str(Path.home() / "Documents"))
+    assert "direct child of the home directory" in str(cm.value)
+    assert "nothing was deleted" in str(cm.value)
+
+
+def test_plan_purge_refuses_a_symlink_to_a_dangerous_target(paths, tmp_path):
+    """storage 配成指向危险目标的 symlink：resolve 后被拒，链接与目标都原样保留。"""
+    link = tmp_path / "storage-link"
+    link.symlink_to(Path.home())
+    with pytest.raises(RuntimeError) as cm:
+        _purge_plan(paths, tmp_path, FakePlatform(), storage=str(link))
+    assert "home directory" in str(cm.value)
+    # 什么都没删：链接本身还在，目标也未被触碰
+    assert link.is_symlink()
+    assert Path.home().is_dir()
+
+
 def test_plan_purge_refuses_a_relative_path(paths, tmp_path):
     with pytest.raises(RuntimeError) as cm:
         _purge_plan(paths, tmp_path, FakePlatform(), storage="relative/caddy")

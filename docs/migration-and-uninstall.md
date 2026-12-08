@@ -105,8 +105,9 @@ installed caddy yourself, this step deletes it too.
   `--allow-ephemeral-trust` opts in explicitly. `setup` applies the same rule **before**
   a legacy migration, so a sandbox run can never rewrite the real `caddy.service`.
 - With `--purge`, a `storage` / `caddy_bin` from `config.toml` that resolves to the
-  filesystem root, the home directory, its parent, a relative path, or a too-shallow
-  path aborts the plan with a readable error, and nothing is deleted.
+  filesystem root, the home directory, its parent, a direct child of the home directory
+  (`~/Documents`, `~/Downloads`), a relative path, or a too-shallow path aborts the plan
+  with a readable error, and nothing is deleted.
 - Every deleted target is reported with its absolute path in the apply output, so the
   removal stays auditable.
 

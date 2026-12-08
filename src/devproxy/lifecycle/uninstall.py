@@ -415,7 +415,9 @@ def _refuse_dangerous_purge_target(label: str, path: Path) -> None:
     a relative path) would make ``uninstall --purge`` recursively delete it,
     irreversibly. The path is resolved first (a symlink must not smuggle a
     dangerous target in), then the filesystem root, the home directory, its
-    parent, and anything too shallow to be tool-owned are refused.
+    parent, **every direct child of the home directory** (``~/Documents``,
+    ``~/Downloads`` -- the high-frequency typo spot), and anything too shallow
+    to be tool-owned are refused.
     """
     expanded = path.expanduser()
     if not expanded.is_absolute():
@@ -433,6 +435,8 @@ def _refuse_dangerous_purge_target(label: str, path: Path) -> None:
         reason = "it is the home directory"
     elif resolved == home.parent:
         reason = "it is the parent of the home directory"
+    elif resolved.parent == home:
+        reason = "it is a direct child of the home directory (e.g. ~/Documents, ~/Downloads)"
     elif len(resolved.parts) < 3:
         reason = "the path is too shallow to be a tool-owned directory"
     if reason is not None:

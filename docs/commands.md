@@ -256,7 +256,7 @@ devproxy uninstall               # execute after interactive confirmation
 
 **Conservative by default**: it deletes only the tool's own things (services, units, DNS route, state files), and keeps your `sites.caddy`, `config.toml`, Caddy storage, backup directory, and linger. See [Migration, rollback, and uninstall](migration-and-uninstall.md).
 
-**Guards against wiping the wrong tree**: in a redirected (`DEVPROXY_*_DIR`) environment, uninstall refuses (exit 4) when the plan would touch machine-wide targets that are *not* redirected (service units, DNS drop-ins, system CA) and lists them; `--dry-run` still previews. With `--purge`, a `storage` / `caddy_bin` in `config.toml` that resolves to the filesystem root, the home directory, its parent, a relative path, or a too-shallow path is refused with a readable error and nothing is deleted. Every deleted target is printed with its absolute path.
+**Guards against wiping the wrong tree**: in a redirected (`DEVPROXY_*_DIR`) environment, uninstall refuses (exit 4) when the plan would touch machine-wide targets that are *not* redirected (service units, DNS drop-ins, system CA) and lists them; `--dry-run` still previews. With `--purge`, a `storage` / `caddy_bin` in `config.toml` that resolves to the filesystem root, the home directory, its parent, a direct child of the home directory, a relative path, or a too-shallow path is refused with a readable error and nothing is deleted. Every deleted target is printed with its absolute path.
 
 ## Shell completion
 

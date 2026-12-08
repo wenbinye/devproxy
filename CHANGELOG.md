@@ -83,7 +83,8 @@ User-visible changes to devproxy. The format follows
 - **`uninstall --purge` refuses dangerous `storage` / `caddy_bin` paths.** Both come from
   `config.toml`, which only checked that they were strings: a typo (`/`, `~`, `/home`, a
   relative path, a mount point) made the recursive delete wipe an unrelated tree. The
-  filesystem root, the home directory, its parent, relative paths, and too-shallow paths
+  filesystem root, the home directory, its parent, **every direct child of the home
+  directory** (`~/Documents`, `~/Downloads`), relative paths, and too-shallow paths
   are now refused with a readable error and nothing is deleted; every deleted target is
   printed with its absolute path in the apply output.
 
