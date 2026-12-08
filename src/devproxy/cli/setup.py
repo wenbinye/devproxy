@@ -60,6 +60,35 @@ def _apply_cli_overrides(
     return config, backend
 
 
+def _refuse_ephemeral_before_migration(platform, paths, allow: bool) -> None:
+    """Refuse a redirected-environment run before the legacy migration writes anything.
+
+    `detect_legacy()` reads the **real** unit (`~/.config/systemd/user/caddy.service`);
+    it does not follow the `DEVPROXY_*_DIR` redirection. Running the migration first
+    would back up, rewrite, enable, and restart that real unit -- and only then would
+    the plan-based guard below get a chance to refuse. So this check runs before
+    `_maybe_migrate`: if a legacy unit exists, the run is refused up front and the
+    machine is untouched.
+
+    A redirected environment **without** a legacy unit falls through: the plan-based
+    guard still refuses machine-wide steps, while purely local isolated runs (no
+    sudo) keep working -- this guard must not turn every isolated run into an error.
+    """
+    if allow or not s.ephemeral_environment():
+        return
+    state = detect_legacy(platform, paths)
+    if state is None:
+        return
+    s.err_console.print(
+        "This is an ephemeral devproxy environment (the DEVPROXY_*_DIR env vars "
+        "redirect the storage into a temporary tree), but a legacy caddy unit was "
+        f"found at {state.unit_path}. Migrating it would rewrite that REAL machine-wide "
+        "unit (backup, restart) before any guard could stop it. Refusing. "
+        "Pass --allow-ephemeral-trust if you really mean it."
+    )
+    raise typer.Exit(EXIT_DECLINED)
+
+
 def _maybe_migrate(platform, paths, config, backend: str, yes: bool):
     """Detect and migrate a legacy environment; the migration must precede the components.
 
@@ -170,6 +199,10 @@ def setup(
     # branch needs the directories and the import target, while read-only commands no
     # longer rely on build_context creating files
     paths.ensure_files()
+    # Machine-wide writes must not happen before this check: the legacy migration
+    # reads and rewrites the REAL user unit, which no DEVPROXY_*_DIR redirection
+    # protects. See _refuse_ephemeral_before_migration for the full rationale.
+    _refuse_ephemeral_before_migration(platform, paths, allow_ephemeral_trust)
     config = _maybe_migrate(platform, paths, config, backend, yes)
 
     components = s._components(paths, config, backend, platform, include_cert=not no_trust)

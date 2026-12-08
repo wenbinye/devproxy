@@ -824,6 +824,73 @@ def test_cli_dry_run_has_no_side_effects(paths, tmp_path, monkeypatch, isolated_
     assert isolated_cli_platform.commands == []
 
 
+def _redirect_devproxy_dirs(monkeypatch, tmp_path):
+    """Make DEVPROXY_*_DIR point away from HOME's defaults -> ephemeral_environment() is true."""
+    for var, sub in (
+        ("DEVPROXY_CONFIG_DIR", "redirected-config"),
+        ("DEVPROXY_STATE_DIR", "redirected-state"),
+        ("DEVPROXY_DATA_DIR", "redirected-data"),
+    ):
+        monkeypatch.setenv(var, str(tmp_path / sub))
+
+
+def test_cli_uninstall_refuses_ephemeral_environment(
+    paths, tmp_path, monkeypatch, isolated_cli_platform
+):
+    """DEVPROXY_*_DIR 重定向时拒绝：真实服务单元、DNS 文件与状态目录都不被触碰。"""
+    config = make_config(paths)
+    targets = make_targets(tmp_path)
+    seed_service(isolated_cli_platform, "caddy")
+    targets.resolved_conf.parent.mkdir(parents=True)
+    targets.resolved_conf.write_text("dns\n", encoding="utf-8")
+    seed_state(paths)
+    _patch_cli(monkeypatch, paths, config, targets, isolated_cli_platform)
+    _redirect_devproxy_dirs(monkeypatch, tmp_path)
+
+    result = CliRunner().invoke(app, ["uninstall", "--yes"])
+    assert result.exit_code == 4, result.output
+    shown = (result.stdout or "") + (result.stderr or "")
+    assert "ephemeral devproxy environment" in shown
+    assert "Refusing" in shown
+    assert str(isolated_cli_platform.service_unit_path("caddy")) in shown
+    assert isolated_cli_platform.service_unit_path("caddy").exists()
+    assert targets.resolved_conf.exists()
+    assert paths.caddyfile.exists()
+    assert isolated_cli_platform.commands == []
+
+
+def test_cli_uninstall_ephemeral_allowed_with_flag(
+    paths, tmp_path, monkeypatch, isolated_cli_platform
+):
+    """--allow-ephemeral-trust 是显式逃生门：加了它，隔离环境下仍可执行卸载。"""
+    config = make_config(paths)
+    targets = make_targets(tmp_path)
+    seed_service(isolated_cli_platform, "caddy")
+    seed_state(paths)
+    _patch_cli(monkeypatch, paths, config, targets, isolated_cli_platform)
+    _redirect_devproxy_dirs(monkeypatch, tmp_path)
+
+    result = CliRunner().invoke(app, ["uninstall", "--yes", "--allow-ephemeral-trust"])
+    assert result.exit_code == 0, result.output
+    assert not isolated_cli_platform.service_unit_path("caddy").exists()
+
+
+def test_cli_uninstall_ephemeral_dry_run_still_works(
+    paths, tmp_path, monkeypatch, isolated_cli_platform
+):
+    """--dry-run 只读：隔离环境下也应能看到预览，而不是被守卫挡住。"""
+    config = make_config(paths)
+    targets = make_targets(tmp_path)
+    seed_service(isolated_cli_platform, "caddy")
+    seed_state(paths)
+    _patch_cli(monkeypatch, paths, config, targets, isolated_cli_platform)
+    _redirect_devproxy_dirs(monkeypatch, tmp_path)
+
+    result = CliRunner().invoke(app, ["uninstall", "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert "preview" in result.output
+
+
 def test_cli_refuses_noninteractive_without_yes(
     paths, tmp_path, monkeypatch, isolated_cli_platform
 ):

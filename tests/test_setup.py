@@ -218,6 +218,65 @@ def test_cli_setup_noop_exits_ok(tmp_path, monkeypatch):
     assert comps[0].applied is None
 
 
+def _redirect_devproxy_dirs(monkeypatch, tmp_path):
+    """Make DEVPROXY_*_DIR point away from HOME's defaults -> ephemeral_environment() is true."""
+    for var, sub in (
+        ("DEVPROXY_CONFIG_DIR", "redirected-config"),
+        ("DEVPROXY_STATE_DIR", "redirected-state"),
+        ("DEVPROXY_DATA_DIR", "redirected-data"),
+    ):
+        monkeypatch.setenv(var, str(tmp_path / sub))
+
+
+def test_cli_setup_refuses_ephemeral_before_legacy_migration(tmp_path, monkeypatch):
+    """隔离目录 + 真实机器上存在 legacy caddy unit：在迁移改写真实 unit **之前**就被拒。"""
+    from typer.testing import CliRunner
+
+    from devproxy.cli import app
+    from devproxy.core.config import Config
+    from devproxy.core.paths import Paths
+    from devproxy.platform.fake import FakePlatform
+
+    paths = Paths(tmp_path / "config", tmp_path / "state", tmp_path / "data")
+    paths.ensure_files()
+    cfg = Config(storage=str(paths.data_dir))
+    platform = FakePlatform()
+    legacy_unit = platform.service_unit_path("caddy")
+    legacy_text = "[Service]\nExecStart=caddy run --config /old/Caddyfile\n"
+    legacy_unit.write_text(legacy_text, encoding="utf-8")
+
+    monkeypatch.setattr(
+        "devproxy.cli._shared.build_context", lambda *a, **k: (paths, cfg, None, None)
+    )
+    monkeypatch.setattr("devproxy.cli._shared._components", _fake_components_seam([]))
+    monkeypatch.setattr("devproxy.cli._shared._platform", lambda: platform)
+    _redirect_devproxy_dirs(monkeypatch, tmp_path)
+
+    result = CliRunner().invoke(app, ["setup", "--yes"])
+    assert result.exit_code == 4, result.output
+    shown = (result.stdout or "") + (result.stderr or "")
+    assert "ephemeral devproxy environment" in shown
+    assert str(legacy_unit) in shown
+    # 迁移没有发生：unit 原文未变，也没有任何服务/特权操作
+    assert legacy_unit.read_text(encoding="utf-8") == legacy_text
+    assert platform.commands == []
+    assert platform.services == {}
+
+
+def test_cli_setup_ephemeral_without_legacy_still_runs(tmp_path, monkeypatch):
+    """隔离目录且没有 legacy unit：纯本地运行不应被守卫一刀切挡死。"""
+    from typer.testing import CliRunner
+
+    from devproxy.cli import app
+
+    comps = [FakeCliComponent("caddy")]
+    _patch_cli(monkeypatch, tmp_path, comps)
+    _redirect_devproxy_dirs(monkeypatch, tmp_path)
+    result = CliRunner().invoke(app, ["setup"])
+    assert result.exit_code == 0, result.stdout
+    assert "All components are ready; nothing to change." in result.stdout
+
+
 def test_cli_setup_refuses_privileged_without_yes(tmp_path, monkeypatch):
     from typer.testing import CliRunner
 

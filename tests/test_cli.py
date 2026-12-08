@@ -796,7 +796,7 @@ def test_setup_migrates_legacy_caddy(env, monkeypatch, tmp_path):
     platform = _fake_setup_platform(monkeypatch, tmp_path)
     unit, _old = _seed_legacy_unit(platform, tmp_path)
 
-    res = CliRunner().invoke(app, ["setup", "--yes"])
+    res = CliRunner().invoke(app, ["setup", "--yes", "--allow-ephemeral-trust"])
     assert res.exit_code == 0, res.output
     assert "legacy" in res.output
     sites = (env / "config" / "sites.caddy").read_text(encoding="utf-8")
@@ -812,7 +812,9 @@ def test_setup_migrates_legacy_caddy(env, monkeypatch, tmp_path):
 def test_setup_refuses_migration_without_yes_in_non_interactive(env, monkeypatch, tmp_path):
     platform = _fake_setup_platform(monkeypatch, tmp_path)
     unit, _old = _seed_legacy_unit(platform, tmp_path)
-    res = CliRunner().invoke(app, ["setup"])
+    # The escape hatch opts the migration into this redirected run; the refusal
+    # under test is the missing --yes, not the ephemeral guard
+    res = CliRunner().invoke(app, ["setup", "--allow-ephemeral-trust"])
     assert res.exit_code != 0
     assert "--yes" in res.output
     assert "MINIKUBE_IP" not in platform.services.get("caddy", "")
@@ -853,7 +855,7 @@ def test_setup_allow_ephemeral_flag_opts_in(env, monkeypatch, tmp_path):
 def test_setup_rollback_restores_files(env, monkeypatch, tmp_path):
     platform = _fake_setup_platform(monkeypatch, tmp_path)
     unit, _old = _seed_legacy_unit(platform, tmp_path)
-    assert CliRunner().invoke(app, ["setup", "--yes"]).exit_code == 0
+    assert CliRunner().invoke(app, ["setup", "--yes", "--allow-ephemeral-trust"]).exit_code == 0
     backup_dir = next((env / "state" / "backups").iterdir())
 
     unit.write_text("CLOBBERED\n", encoding="utf-8")
@@ -867,7 +869,7 @@ def test_setup_rollback_reports_partial_failure(env, monkeypatch, tmp_path):
     """When some entries fail to restore, the list of restored entries must be reported honestly (not lost with the exception)."""
     platform = _fake_setup_platform(monkeypatch, tmp_path)
     unit, _old = _seed_legacy_unit(platform, tmp_path)
-    assert CliRunner().invoke(app, ["setup", "--yes"]).exit_code == 0
+    assert CliRunner().invoke(app, ["setup", "--yes", "--allow-ephemeral-trust"]).exit_code == 0
     backup_dir = next((env / "state" / "backups").iterdir())
 
     # Delete the unit's backup copy -> restoring that entry must fail (independent of uid)
@@ -912,7 +914,9 @@ def test_setup_backup_targets_follow_dns_backend(env, monkeypatch, tmp_path):
     """
     platform = _fake_setup_platform(monkeypatch, tmp_path, patch_dns_route=False)
     _seed_legacy_unit(platform, tmp_path)
-    res = CliRunner().invoke(app, ["setup", "--yes", "--dns-backend", "system"])
+    res = CliRunner().invoke(
+        app, ["setup", "--yes", "--allow-ephemeral-trust", "--dns-backend", "system"]
+    )
     assert res.exit_code == 0, res.output
     manifest = json.loads(
         (next((env / "state" / "backups").iterdir()) / "manifest.json").read_text(encoding="utf-8")
@@ -931,7 +935,7 @@ def test_setup_migration_failure_still_prints_notes(env, monkeypatch, tmp_path):
         raise RuntimeError("failed to write the unit")
 
     monkeypatch.setattr(platform, "install_service", boom)
-    res = CliRunner().invoke(app, ["setup", "--yes"])
+    res = CliRunner().invoke(app, ["setup", "--yes", "--allow-ephemeral-trust"])
     assert res.exit_code == 1, res.output
     assert "discarded" in res.output
     assert "devproxy: " in res.output
@@ -954,7 +958,8 @@ def test_setup_persists_legacy_storage_for_later_setups(env, monkeypatch, tmp_pa
             f"{{\n\tstorage file_system {legacy_storage}\n}}\n\nlocalhost {{\n\ttls internal\n}}\n"
         ),
     )
-    res = CliRunner().invoke(app, ["setup", "--yes"])
+    # The test deliberately migrates inside a redirected tree; the escape hatch says so
+    res = CliRunner().invoke(app, ["setup", "--yes", "--allow-ephemeral-trust"])
     assert res.exit_code == 0, res.output
     saved = env / "state" / "caddy-storage.json"
     assert saved.exists(), "the adopted storage must be archived, otherwise the next setup moves it"
@@ -1197,7 +1202,7 @@ def test_setup_rollback_restart_failure_is_reported(env, monkeypatch, tmp_path):
     """Files are restored but the caddy restart fails: must be reported, and must not be described as a failed rollback."""
     platform = _fake_setup_platform(monkeypatch, tmp_path)
     unit, _old = _seed_legacy_unit(platform, tmp_path)
-    assert CliRunner().invoke(app, ["setup", "--yes"]).exit_code == 0
+    assert CliRunner().invoke(app, ["setup", "--yes", "--allow-ephemeral-trust"]).exit_code == 0
     backup_dir = next((env / "state" / "backups").iterdir())
 
     def boom(name):
@@ -1216,7 +1221,7 @@ def test_setup_rollback_restart_failure_is_reported(env, monkeypatch, tmp_path):
 def test_setup_rollback_restart_permission_error_exits_4(env, monkeypatch, tmp_path):
     platform = _fake_setup_platform(monkeypatch, tmp_path)
     _seed_legacy_unit(platform, tmp_path)
-    assert CliRunner().invoke(app, ["setup", "--yes"]).exit_code == 0
+    assert CliRunner().invoke(app, ["setup", "--yes", "--allow-ephemeral-trust"]).exit_code == 0
     backup_dir = next((env / "state" / "backups").iterdir())
 
     def boom(name):
@@ -1233,7 +1238,7 @@ def test_setup_rollback_skips_restart_when_service_was_absent(env, monkeypatch, 
     """No service unit before the migration -> rollback needs no restart, and must not error."""
     platform = _fake_setup_platform(monkeypatch, tmp_path)
     _seed_legacy_unit(platform, tmp_path)
-    assert CliRunner().invoke(app, ["setup", "--yes"]).exit_code == 0
+    assert CliRunner().invoke(app, ["setup", "--yes", "--allow-ephemeral-trust"]).exit_code == 0
     backup_dir = next((env / "state" / "backups").iterdir())
 
     monkeypatch.setattr(
@@ -1271,7 +1276,7 @@ def test_setup_rollback_works_with_corrupt_config_toml(env, monkeypatch, tmp_pat
     """A corrupt config is exactly when a rollback is most needed -- the recovery path must not load the config first."""
     platform = _fake_setup_platform(monkeypatch, tmp_path)
     unit, _old = _seed_legacy_unit(platform, tmp_path)
-    assert CliRunner().invoke(app, ["setup", "--yes"]).exit_code == 0
+    assert CliRunner().invoke(app, ["setup", "--yes", "--allow-ephemeral-trust"]).exit_code == 0
     backup_dir = next((env / "state" / "backups").iterdir())
 
     (env / "config" / "config.toml").write_text("storage = [", encoding="utf-8")
@@ -1290,7 +1295,7 @@ def test_setup_migration_uses_interactive_seam(env, monkeypatch, tmp_path):
     _seed_legacy_unit(platform, tmp_path)
     monkeypatch.setattr("devproxy.cli._shared._interactive", lambda: True)
     monkeypatch.setattr("devproxy.cli._shared.typer.confirm", lambda *a, **k: True)
-    res = CliRunner().invoke(app, ["setup"])
+    res = CliRunner().invoke(app, ["setup", "--allow-ephemeral-trust"])
     assert res.exit_code == 0, res.output
     assert "MINIKUBE_IP=1.2.3.4" in platform.services["caddy"]
 
