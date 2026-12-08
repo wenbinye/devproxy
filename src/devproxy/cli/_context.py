@@ -28,20 +28,28 @@ from devproxy.lifecycle.migrate import load_legacy_storage
 EPHEMERAL_ENV_VARS = ("DEVPROXY_CONFIG_DIR", "DEVPROXY_STATE_DIR", "DEVPROXY_DATA_DIR")
 
 
-def ephemeral_environment() -> bool:
+def ephemeral_environment(config: Config | None = None) -> bool:
     """True when the DEVPROXY_*_DIR env vars redirect the storage **away from the
-    machine's default directories** (tests, one-off agent runs).
+    machine's default directories** (tests, one-off agent runs) -- or, when a
+    `config` is given, when the effective `config.storage_path` sits somewhere
+    else than the machine default **inside a temporary location**.
 
-    A redirected tree means a fresh Caddy storage, and a fresh storage makes Caddy
-    mint a **brand-new root CA** (random serial). The machine-wide trust stores
-    (/usr/local/share/ca-certificates, ~/.pki/nssdb) are **not** redirected by these
-    variables -- installing a sandbox's one-off CA there leaves one garbage root per
-    sandbox behind (this actually happened: two agent sessions on one morning left
-    two dead CA files in the system bundle). Machine-wide steps must be refused
-    here; `--allow-ephemeral-trust` is the explicit escape hatch. A value that
-    merely points at the default location is not a redirection and does not trip
-    this check.
+    A redirected or temporary tree means a fresh Caddy storage, and a fresh storage
+    makes Caddy mint a **brand-new root CA** (random serial). The machine-wide trust
+    stores (/usr/local/share/ca-certificates, ~/.pki/nssdb) are **not** redirected by
+    these variables -- installing a sandbox's one-off CA there leaves one garbage root
+    per sandbox behind (this actually happened: two agent sessions on one morning left
+    two dead CA files in the system bundle). Machine-wide steps must be refused here;
+    `--allow-ephemeral-trust` is the explicit escape hatch.
+
+    Scope of the config dimension (kept deliberately simple): it fires only when the
+    storage differs from the default **and** resolves under the system temp directory
+    -- a persistent custom storage on another disk belongs to the permanent machine
+    and must not be treated as a sandbox. A value that merely points at the default
+    location is not a redirection and does not trip this check.
     """
+    import tempfile
+
     from devproxy.core.paths import default_paths
 
     # The comparison needs the machine's hard defaults: default_paths() itself reads
@@ -53,8 +61,18 @@ def ephemeral_environment() -> bool:
         ("DEVPROXY_DATA_DIR", "data_dir"),
     )
     for var, attr in redirected:
-        value = os.environ.get(var)
+        # An empty value counts as unset -- same rule as default_paths()/default_state_dir
+        value = os.environ.get(var) or None
         if value and Path(value).expanduser().resolve() != getattr(default, attr).resolve():
+            return True
+    if config is not None:
+        try:
+            storage = config.storage_path.expanduser().resolve()
+        except OSError:
+            # An unresolvable storage path is not the machine default -- treat it as sandbox
+            return True
+        temp_root = Path(tempfile.gettempdir()).resolve()
+        if storage != default.data_dir.resolve() and storage.is_relative_to(temp_root):
             return True
     return False
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import typer
 from rich.markup import escape
 
@@ -89,6 +91,22 @@ def _patch_orca(comp) -> None:
         )
 
 
+def _writes_real_nss(comp, paths) -> bool:
+    """Whether this run's NSS DB sits outside the redirected DEVPROXY_*_DIR tree.
+
+    NSS writes are not privileged, so the plan-based "needs sudo" signal never sees
+    them -- but `~/.pki/nssdb` is a real machine location all the same. Only an NSS
+    DB injected inside the redirected tree (tests, custom setups) is safe to write
+    from a sandbox run.
+    """
+    nss = getattr(comp, "nss_dir", None)
+    if nss is None:
+        return False
+    nss = Path(nss).expanduser().resolve()
+    redirected = [Path(p).resolve() for p in (paths.config_dir, paths.state_dir, paths.data_dir)]
+    return not any(nss.is_relative_to(tree) for tree in redirected)
+
+
 @app.command()
 def trust(
     yes: bool = typer.Option(False, "--yes", help="Non-interactive mode; do not ask"),
@@ -106,9 +124,44 @@ def trust(
     """Install the CA root certificate into the system trust store and the NSS DB."""
     paths, config, _, _ = s.build_context()
     comp = s.CertComponent(s._platform(), paths, config)
-    if orca:
-        _patch_orca(comp)
     actions = comp.plan()
+    if s.ephemeral_environment(config) and not allow_ephemeral_trust:
+        # A redirected storage means a one-off CA: a fresh Caddy storage mints a new
+        # root serial, and installing it into the machine-wide trust stores leaves
+        # one garbage CA behind per sandbox. NSS writes are not privileged, so the
+        # plan alone does not reveal them -- the DB's location decides. The Orca
+        # launcher is equally outside the redirection. All of it is refused before
+        # anything is written; the flag is the explicit escape hatch.
+        writes_real_nss = _writes_real_nss(comp, paths)
+        machine_wide = bool(actions) and (any(a.privileged for a in actions) or writes_real_nss)
+        orca_would_write = orca and (comp.orca_launcher_state() is OrcaLauncherState.PATCHABLE)
+        if machine_wide:
+            nss_note = (
+                f" (including the NSS DB at {comp.nss_dir}, which is outside the redirected tree)"
+                if writes_real_nss
+                else ""
+            )
+            s.err_console.print(
+                "This is an ephemeral devproxy environment (the DEVPROXY_*_DIR env vars "
+                "redirect the storage into a temporary tree); its CA is one-off, and "
+                "installing it would leave a garbage CA in the machine's trust store"
+                + nss_note
+                + ". Refusing. Pass --allow-ephemeral-trust if you really mean it."
+            )
+            raise typer.Exit(EXIT_DECLINED)
+        if orca_would_write:
+            s.err_console.print(
+                "This is an ephemeral devproxy environment (the DEVPROXY_*_DIR env vars "
+                "redirect the storage into a temporary tree), but the Orca desktop "
+                f"launcher ({ORCA_LAUNCHER.expanduser()}) is NOT redirected -- patching "
+                "it would permanently rewrite the real launcher. Refusing. Pass "
+                "--allow-ephemeral-trust if you really mean it."
+            )
+            raise typer.Exit(EXIT_DECLINED)
+    if orca:
+        # Only reached when the environment is not ephemeral (or the flag opted in):
+        # the patch writes the real launcher, so it must not run before the guard.
+        _patch_orca(comp)
     if not actions:
         if not comp.ca_path.exists():
             s.console.print(
@@ -120,21 +173,6 @@ def trust(
         # Even when it is already trusted, Firefox alone may still reject it -- remind anyway
         _print_firefox_note(comp)
         raise typer.Exit(EXIT_OK)
-    if (
-        any(a.privileged for a in actions)
-        and s.ephemeral_environment()
-        and not allow_ephemeral_trust
-    ):
-        # A redirected storage means a one-off CA: a fresh Caddy storage mints a new
-        # root serial, and installing it into the machine-wide trust stores leaves
-        # one garbage CA behind per sandbox. Refuse, and name the escape hatch.
-        s.err_console.print(
-            "This is an ephemeral devproxy environment (the DEVPROXY_*_DIR env vars "
-            "redirect the storage into a temporary tree); its CA is one-off, and "
-            "installing it would leave a garbage CA in the machine's trust store. "
-            "Refusing. Pass --allow-ephemeral-trust if you really mean it."
-        )
-        raise typer.Exit(EXIT_DECLINED)
     # Always go through _shared._interactive() so patching it in tests covers every command
     if any(a.privileged for a in actions) and not yes and not s._interactive():
         s.err_console.print(

@@ -60,7 +60,7 @@ def _apply_cli_overrides(
     return config, backend
 
 
-def _refuse_ephemeral_before_migration(platform, paths, allow: bool) -> None:
+def _refuse_ephemeral_before_migration(platform, paths, config, allow: bool) -> None:
     """Refuse a redirected-environment run before the legacy migration writes anything.
 
     `detect_legacy()` reads the **real** unit (`~/.config/systemd/user/caddy.service`);
@@ -74,7 +74,7 @@ def _refuse_ephemeral_before_migration(platform, paths, allow: bool) -> None:
     guard still refuses machine-wide steps, while purely local isolated runs (no
     sudo) keep working -- this guard must not turn every isolated run into an error.
     """
-    if allow or not s.ephemeral_environment():
+    if allow or not s.ephemeral_environment(config):
         return
     state = detect_legacy(platform, paths)
     if state is None:
@@ -202,7 +202,7 @@ def setup(
     # Machine-wide writes must not happen before this check: the legacy migration
     # reads and rewrites the REAL user unit, which no DEVPROXY_*_DIR redirection
     # protects. See _refuse_ephemeral_before_migration for the full rationale.
-    _refuse_ephemeral_before_migration(platform, paths, allow_ephemeral_trust)
+    _refuse_ephemeral_before_migration(platform, paths, config, allow_ephemeral_trust)
     config = _maybe_migrate(platform, paths, config, backend, yes)
 
     components = s._components(paths, config, backend, platform, include_cert=not no_trust)
@@ -215,7 +215,7 @@ def setup(
     # environment: a redirected DEVPROXY_*_DIR tree gets a one-off CA, and applying the
     # plan here would leave that garbage behind on the real machine. Same refusal and
     # escape hatch as trust's.
-    if plan.needs_sudo and s.ephemeral_environment() and not allow_ephemeral_trust:
+    if plan.needs_sudo and s.ephemeral_environment(config) and not allow_ephemeral_trust:
         s.err_console.print(
             "This is an ephemeral devproxy environment (the DEVPROXY_*_DIR env vars "
             "redirect the storage into a temporary tree); its CA is one-off, and these "

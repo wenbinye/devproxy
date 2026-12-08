@@ -89,3 +89,21 @@ def test_default_paths_can_ignore_the_environment(monkeypatch):
     assert redirected.config_dir == Path("/tmp/sandbox/config"), (
         "the env-reading default must keep working"
     )
+
+
+def test_empty_env_values_count_as_unset(monkeypatch):
+    """DEVPROXY_*_DIR="" is "not set": paths fall back to the defaults everywhere.
+
+    os.environ.get(var, default) used to turn "" into Path("") == "." (the cwd);
+    default_state_dir() and ephemeral_environment() already treated "" as unset --
+    now all of them agree.
+    """
+    monkeypatch.setenv("DEVPROXY_CONFIG_DIR", "")
+    monkeypatch.setenv("DEVPROXY_STATE_DIR", "")
+    monkeypatch.setenv("DEVPROXY_DATA_DIR", "")
+
+    p = default_paths()
+    hard = default_paths(ignore_env=True)
+    assert p.config_dir == hard.config_dir
+    assert p.state_dir == hard.state_dir
+    assert p.data_dir == hard.data_dir

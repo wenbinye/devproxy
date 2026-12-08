@@ -28,7 +28,7 @@ def _machine_level_targets(platform, plan) -> list[str]:
     return targets
 
 
-def _refuse_ephemeral_environment(platform, plan, allow: bool) -> None:
+def _refuse_ephemeral_environment(platform, plan, config, allow: bool) -> None:
     """Refuse to uninstall a redirected environment's machine-wide targets.
 
     Uninstall stops services, deletes DNS drop-ins, and removes the CA from the
@@ -37,7 +37,7 @@ def _refuse_ephemeral_environment(platform, plan, allow: bool) -> None:
     unless `--allow-ephemeral-trust` says otherwise. `--dry-run` is read-only and
     exits before this check.
     """
-    if allow or not s.ephemeral_environment():
+    if allow or not s.ephemeral_environment(config):
         return
     targets = _machine_level_targets(platform, plan)
     if not targets:
@@ -113,7 +113,7 @@ def uninstall(
 
     # Dry-run exits above; nothing else was going to change, but refuse before any
     # machine-wide step in a redirected environment.
-    _refuse_ephemeral_environment(platform, plan, allow_ephemeral_trust)
+    _refuse_ephemeral_environment(platform, plan, config, allow_ephemeral_trust)
 
     interactive = s._interactive() and not yes
     if not interactive and not yes:

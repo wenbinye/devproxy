@@ -290,7 +290,9 @@ def test_cli_setup_refuses_privileged_without_yes(tmp_path, monkeypatch):
         )
     ]
     _patch_cli(monkeypatch, tmp_path, comps)
-    result = CliRunner().invoke(app, ["setup"])
+    # 临时 storage 已按沙箱处理（见 ephemeral_environment 的 config 维度）；
+    # 这里要测的是「缺 --yes 的提权拒绝」，用逃生门跳过沙箱守卫
+    result = CliRunner().invoke(app, ["setup", "--allow-ephemeral-trust"])
     assert result.exit_code == 4
     assert "write /etc" in result.stdout
     assert comps[0].applied is None
@@ -309,7 +311,7 @@ def test_cli_setup_applies_with_yes(tmp_path, monkeypatch):
         )
     ]
     _patch_cli(monkeypatch, tmp_path, comps)
-    result = CliRunner().invoke(app, ["setup", "--yes"])
+    result = CliRunner().invoke(app, ["setup", "--yes", "--allow-ephemeral-trust"])
     assert result.exit_code == 0, result.stdout
     assert comps[0].applied is not None
     assert "caddy" in result.stdout

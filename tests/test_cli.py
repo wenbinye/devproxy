@@ -1377,6 +1377,85 @@ class _FakePrivCert:
 applied: list = []
 
 
+def test_trust_orca_is_refused_before_the_guard_in_an_ephemeral_environment(env, monkeypatch):
+    """隔离环境下 --orca 会永久改写真实 launcher：写入发生**之前**被拒，escape hatch 才放行。"""
+
+    class OrcaPatchable(_FakeTrustCert):
+        def plan(self):
+            return []  # CA 已信任，只剩 launcher 补丁这一个动作
+
+        def orca_launcher_state(self):
+            return OrcaLauncherState.PATCHABLE
+
+        def patch_orca_launcher(self):
+            raise AssertionError("must not patch inside a redirected environment")
+
+    monkeypatch.setattr("devproxy.cli._shared.CertComponent", OrcaPatchable)
+    res = CliRunner().invoke(app, ["trust", "--orca", "--yes"])
+    assert res.exit_code == 4, res.output
+    shown = (res.stdout or "") + (res.stderr or "")
+    assert "permanently rewrite the real launcher" in shown
+    assert "--allow-ephemeral-trust" in shown
+
+
+def test_trust_orca_refusal_names_the_real_launcher(env, monkeypatch):
+    class OrcaPatchable(_FakeTrustCert):
+        def plan(self):
+            return []
+
+        def orca_launcher_state(self):
+            return OrcaLauncherState.PATCHABLE
+
+        def patch_orca_launcher(self):
+            return False, None
+
+    monkeypatch.setattr("devproxy.cli._shared.CertComponent", OrcaPatchable)
+    res = CliRunner().invoke(app, ["trust", "--orca", "--yes", "--allow-ephemeral-trust"])
+    assert res.exit_code == 0, res.output
+    assert "already passes --use-system-trust-store" in res.output
+
+
+def test_trust_refuses_real_nss_writes_without_privileged_actions(env, monkeypatch):
+    """重定向环境下只剩非特权 NSS 动作、且 NSS DB 在重定向树之外：同样拒绝。"""
+
+    class NssOnlyCert(_FakeTrustCert):
+        # 真实 NSS DB 位置：不在任何 DEVPROXY_*_DIR 重定向树内
+        nss_dir = Path.home() / ".pki" / "nssdb"
+
+        def plan(self):
+            from devproxy.platform.base import Action
+
+            return [
+                Action(
+                    description="repair the NSS trust flags",
+                    command=["certutil", "-M", "-t", "C,,", "x"],
+                )
+            ]
+
+    monkeypatch.setattr("devproxy.cli._shared.CertComponent", NssOnlyCert)
+    res = CliRunner().invoke(app, ["trust", "--yes"])
+    assert res.exit_code == 4, res.output
+    shown = (res.stdout or "") + (res.stderr or "")
+    assert "NSS DB" in shown
+    assert "--allow-ephemeral-trust" in shown
+
+
+def test_trust_allows_an_nss_db_inside_the_redirected_tree(env, monkeypatch, tmp_path):
+    """NSS DB 注入在重定向树内（测试/自定义场景）：不触发守卫，动作照常执行。"""
+
+    class SandboxNssCert(_FakeTrustCert):
+        nss_dir = None  # set below, per-instance
+
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self.nss_dir = Path(os.environ["DEVPROXY_DATA_DIR"]) / "nssdb"
+
+    monkeypatch.setattr("devproxy.cli._shared.CertComponent", SandboxNssCert)
+    res = CliRunner().invoke(app, ["trust", "--yes"])
+    assert res.exit_code == 0, res.output
+    assert "Installed the CA root certificate" in res.output
+
+
 def test_trust_refuses_privileged_actions_in_an_ephemeral_environment(env, monkeypatch):
     from devproxy.platform.fake import FakePlatform
 
@@ -1409,11 +1488,19 @@ def test_trust_allow_ephemeral_flag_opts_in(env, monkeypatch):
 def test_trust_without_ephemeral_env_still_applies(env, monkeypatch):
     from devproxy.platform.fake import FakePlatform
 
-    _patch_ctx(monkeypatch, env)
+    paths, cfg, store = _patch_ctx(monkeypatch, env)
     # The `env` fixture itself redirects all three dirs into tmp_path -- clear them to
-    # simulate the machine's permanent environment.
+    # simulate the machine's permanent environment. The injected config also points at
+    # a tmp storage; point it back at the machine default, or the temporary-storage
+    # dimension of ephemeral_environment() would still call this a sandbox.
     for var in ("DEVPROXY_CONFIG_DIR", "DEVPROXY_STATE_DIR", "DEVPROXY_DATA_DIR"):
         monkeypatch.delenv(var, raising=False)
+    from devproxy.core.config import Config as RealConfig
+
+    cfg = RealConfig(storage=str(Path.home() / ".local" / "share" / "caddy"))
+    monkeypatch.setattr(
+        "devproxy.cli._shared.build_context", lambda *a, **k: (paths, cfg, store, None)
+    )
     monkeypatch.setattr("devproxy.cli._shared._platform", lambda: FakePlatform())
     monkeypatch.setattr("devproxy.cli._shared.CertComponent", _FakePrivCert)
 
@@ -1558,7 +1645,8 @@ class _FakeOrcaCert(_FakeTrustCert):
 
 def _trust_orca(monkeypatch, cls=_FakeOrcaCert):
     monkeypatch.setattr("devproxy.cli._shared.CertComponent", cls)
-    return CliRunner().invoke(app, ["trust", "--orca", "--yes"])
+    # 这些用例刻意在重定向环境里执行机器级动作，统一带逃生门
+    return CliRunner().invoke(app, ["trust", "--orca", "--yes", "--allow-ephemeral-trust"])
 
 
 def test_trust_orca_patches_the_launcher_and_names_the_backup(env, monkeypatch):

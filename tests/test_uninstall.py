@@ -997,7 +997,7 @@ def test_cli_refuses_noninteractive_without_yes(
     _patch_cli(monkeypatch, paths, config, targets, isolated_cli_platform)
     monkeypatch.setattr("devproxy.cli._shared._interactive", lambda: False)
 
-    result = CliRunner().invoke(app, ["uninstall"])
+    result = CliRunner().invoke(app, ["uninstall", "--allow-ephemeral-trust"])
     assert result.exit_code == 4, result.output
     assert "Non-interactive environment" in result.output
     assert paths.caddyfile.exists()
@@ -1013,7 +1013,7 @@ def test_cli_declined_confirmation_exits_4(paths, tmp_path, monkeypatch, isolate
     monkeypatch.setattr("devproxy.cli._shared._interactive", lambda: True)
     monkeypatch.setattr("devproxy.cli._shared.typer.confirm", lambda *a, **k: False)
 
-    result = CliRunner().invoke(app, ["uninstall"])
+    result = CliRunner().invoke(app, ["uninstall", "--allow-ephemeral-trust"])
     assert result.exit_code == 4, result.output
     assert "Cancelled" in result.output
     assert paths.caddyfile.exists()
@@ -1027,7 +1027,7 @@ def test_cli_yes_uninstalls_and_prints_kept(paths, tmp_path, monkeypatch, isolat
     seed_state(paths)
     _patch_cli(monkeypatch, paths, config, targets, isolated_cli_platform)
 
-    result = CliRunner().invoke(app, ["uninstall", "--yes"])
+    result = CliRunner().invoke(app, ["uninstall", "--yes", "--allow-ephemeral-trust"])
     assert result.exit_code == 0, result.output
     assert "✔" in result.output
     assert "The following was kept (not deleted)" in result.output
@@ -1046,11 +1046,11 @@ def test_cli_second_run_says_nothing_to_uninstall(
     seed_state(paths)
     _patch_cli(monkeypatch, paths, config, targets, isolated_cli_platform)
 
-    first = CliRunner().invoke(app, ["uninstall", "--yes"])
+    first = CliRunner().invoke(app, ["uninstall", "--yes", "--allow-ephemeral-trust"])
     assert first.exit_code == 0, first.output
 
     isolated_cli_platform.commands.clear()
-    second = CliRunner().invoke(app, ["uninstall", "--yes"])
+    second = CliRunner().invoke(app, ["uninstall", "--yes", "--allow-ephemeral-trust"])
     assert second.exit_code == 0, second.output
     assert "Nothing to uninstall" in second.output
     assert not isolated_cli_platform.commands
@@ -1066,7 +1066,7 @@ def test_cli_failure_exits_1(paths, tmp_path, monkeypatch, isolated_cli_platform
         raise RuntimeError("service boom")
 
     monkeypatch.setattr(isolated_cli_platform, "remove_service", boom)
-    result = CliRunner().invoke(app, ["uninstall", "--yes"])
+    result = CliRunner().invoke(app, ["uninstall", "--yes", "--allow-ephemeral-trust"])
     assert result.exit_code == 1, result.output
     assert "✗" in result.output
     assert "service boom" in result.output
@@ -1085,7 +1085,7 @@ def test_cli_purge_deletes_storage_backups_and_binary(
     (paths.backup_dir / "dnsmasq.conf.20240101T000000Z.bak").write_text("x", encoding="utf-8")
     _patch_cli(monkeypatch, paths, config, targets, isolated_cli_platform)
 
-    result = CliRunner().invoke(app, ["uninstall", "--yes", "--purge"])
+    result = CliRunner().invoke(app, ["uninstall", "--yes", "--purge", "--allow-ephemeral-trust"])
     assert result.exit_code == 0, result.output
     assert not config.storage_path.exists()
     assert not paths.backup_dir.exists()
@@ -1119,7 +1119,7 @@ def test_cli_interactive_asks_purge_and_redraws_plan(
 
     monkeypatch.setattr("devproxy.cli._shared.typer.confirm", fake_confirm)
 
-    result = CliRunner().invoke(app, ["uninstall"])
+    result = CliRunner().invoke(app, ["uninstall", "--allow-ephemeral-trust"])
     assert result.exit_code == 4, result.output
     assert len(asked) == 2
     assert "Caddy storage" in asked[0], "the first question is about storage/backups"
@@ -1148,7 +1148,7 @@ def test_cli_interactive_declining_purge_keeps_conservative_plan(
         lambda message, **kw: asked.append(str(message)) or False,
     )
 
-    result = CliRunner().invoke(app, ["uninstall"])
+    result = CliRunner().invoke(app, ["uninstall", "--allow-ephemeral-trust"])
     assert result.exit_code == 4, result.output
     assert len(asked) == 2
     assert "Caddy storage" in asked[0]
@@ -1175,7 +1175,7 @@ def test_cli_explicit_purge_skips_that_question(
         lambda message, **kw: asked.append(str(message)) or False,
     )
 
-    result = CliRunner().invoke(app, ["uninstall", "--purge"])
+    result = CliRunner().invoke(app, ["uninstall", "--purge", "--allow-ephemeral-trust"])
     assert result.exit_code == 4, result.output
     assert len(asked) == 1, "only the final overall confirmation should remain"
     assert "Continue?" in asked[0]
@@ -1210,7 +1210,7 @@ def test_cli_interactive_asks_about_migrated_ca(
 
     monkeypatch.setattr("devproxy.cli._shared.typer.confirm", fake_confirm)
 
-    result = CliRunner().invoke(app, ["uninstall"])
+    result = CliRunner().invoke(app, ["uninstall", "--allow-ephemeral-trust"])
     assert result.exit_code == 4, result.output
     assert len(asked) == 3
     assert "CA" in asked[1]

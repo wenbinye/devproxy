@@ -142,7 +142,10 @@ def default_paths(*, ignore_env: bool = False) -> Paths:
             state_dir=home / ".local" / "state" / "devproxy",
             data_dir=home / ".local" / "share" / "caddy",
         )
-    config_dir = Path(os.environ.get("DEVPROXY_CONFIG_DIR", home / ".config" / "devproxy"))
+    # `or None` everywhere: an empty env value counts as unset. `os.environ.get(var,
+    # default)` would turn "" into Path("") == "." and write the tree into the cwd --
+    # the same rule default_state_dir() and ephemeral_environment() already apply.
+    config_dir = Path(os.environ.get("DEVPROXY_CONFIG_DIR") or home / ".config" / "devproxy")
     state_dir = default_state_dir(home)
-    data_dir = Path(os.environ.get("DEVPROXY_DATA_DIR", home / ".local" / "share" / "caddy"))
+    data_dir = Path(os.environ.get("DEVPROXY_DATA_DIR") or home / ".local" / "share" / "caddy")
     return Paths(config_dir=config_dir, state_dir=state_dir, data_dir=data_dir)

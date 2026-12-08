@@ -1032,7 +1032,7 @@ def test_cli_trust_reports_cleanup_not_install(tmp_path, monkeypatch):
     ca = _write_ca(paths)
     _trust_both(platform, ca)
 
-    result = CliRunner().invoke(app, ["trust", "--yes"])
+    result = CliRunner().invoke(app, ["trust", "--yes", "--allow-ephemeral-trust"])
     assert result.exit_code == 0, result.stdout
     assert "Removed the stale CA root certificate" in result.stdout
     assert "Installed the CA root certificate" not in result.stdout
@@ -1063,7 +1063,7 @@ def test_cli_trust_installs_into_injected_targets(tmp_path, monkeypatch):
     paths, cfg = _patch_cli(monkeypatch, tmp_path, platform)
     _write_ca(paths)
     _patch_cert_component(monkeypatch, tmp_path)
-    result = CliRunner().invoke(app, ["trust", "--yes"])
+    result = CliRunner().invoke(app, ["trust", "--yes", "--allow-ephemeral-trust"])
     assert result.exit_code == 0, result.stdout
     assert "Installed the CA root certificate" in result.stdout
     assert (tmp_path / "ca" / "devproxy-local.crt").exists()
@@ -1077,7 +1077,7 @@ def test_cli_trust_failure_exits_1_without_traceback(tmp_path, monkeypatch):
     paths, cfg = _patch_cli(monkeypatch, tmp_path, platform)
     _write_ca(paths)
     _patch_cert_component(monkeypatch, tmp_path)
-    result = CliRunner().invoke(app, ["trust", "--yes"])
+    result = CliRunner().invoke(app, ["trust", "--yes", "--allow-ephemeral-trust"])
     assert result.exit_code == 1
     assert "certutil" in result.stderr
     assert "Traceback" not in result.stdout
@@ -1103,7 +1103,7 @@ def test_cli_trust_exits_4_when_sudo_denied(tmp_path, monkeypatch):
     paths, cfg = _patch_cli(monkeypatch, tmp_path, platform)
     _write_ca(paths)
     _patch_cert_component(monkeypatch, tmp_path)
-    result = CliRunner().invoke(app, ["trust", "--yes"])
+    result = CliRunner().invoke(app, ["trust", "--yes", "--allow-ephemeral-trust"])
     assert result.exit_code == 4
     assert "sudo: wrong password" in result.stderr
 
@@ -1334,7 +1334,7 @@ def test_cli_trust_exits_4_when_macos_denies_without_gui(tmp_path, monkeypatch):
     paths, _cfg = _patch_cli(monkeypatch, tmp_path, platform)
     _write_ca(paths)
 
-    result = CliRunner().invoke(app, ["trust", "--yes"])
+    result = CliRunner().invoke(app, ["trust", "--yes", "--allow-ephemeral-trust"])
     assert result.exit_code == 4, result.stdout
     # The hint goes through err_console (stderr) -- only success messages go to stdout
     shown = (result.stdout or "") + (result.stderr or "")
