@@ -111,6 +111,9 @@ devproxy ps
 - 列依次是 `NAME`、`DOMAIN`、`PORT`、`MODE`、`PID`、`STATUS`。**PID** 是 `up` 路由由
   devproxy 启动的那个进程；pid 已经不属于这个应用时（进程退出了，或 pid 被系统复用）
   显示成 `12345 (dead)`，而不是装作它还在跑。`expose` 路由没有托管进程，该格显示 `-`。
+- **在项目目录里**，只列出由本项目 `devproxy.toml` 注册的路由（与 `down` / `prune` 同一套
+  `source` 规则）；本机其余路由不会悄悄消失，会在表格下方汇总成一行
+  （`N other route(s) ... hidden`）。项目目录之外则列出全部路由。
 
 ## logs
 

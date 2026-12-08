@@ -103,6 +103,7 @@ devproxy ps
 
 - **Sorted ascending by app name** — the route table is a set, so the output is stable and predictable (independent of registration order). An empty route table prints `(no routes)`.
 - The columns are `NAME`, `DOMAIN`, `PORT`, `MODE`, `PID`, `STATUS`. **PID** is the process devproxy started for an `up` route; a pid that no longer belongs to the app (the process exited, or the system reused the number) is shown as `12345 (dead)` rather than as if it were running. `expose` routes have no managed process, so their cell is `-`.
+- **Inside a project**, only routes registered from that `devproxy.toml` are listed (the same `source` rule `down` and `prune` apply); anything else on the machine is summarized in one line below the table (`N other route(s) ... hidden`) instead of being silently dropped. Outside a project, every route is listed.
 
 ## logs
 

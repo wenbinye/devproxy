@@ -8,9 +8,7 @@ from devproxy.cli import _shared as s
 from devproxy.cli import app
 from devproxy.cli._shared import EXIT_OK
 from devproxy.gateway.project import MODE_UP
-from devproxy.gateway.project import ProjectFileError
 from devproxy.gateway.project import find_project_file
-from devproxy.gateway.project import load_project_file
 from devproxy.gateway.routes import Route
 from devproxy.gateway.routes import RouteTableError
 from devproxy.gateway.runner import reachable
@@ -39,15 +37,21 @@ def _list_routes() -> None:
         routes = store.list()
     except RouteTableError as e:
         s.fail(str(e))
-    # Inside a project: only the apps this project's devproxy.toml declares.
-    declared = None
+    # Inside a project: only the routes registered FROM this devproxy.toml --
+    # the same rule `down` and `prune` apply. A matching NAME is not enough:
+    # two projects may both declare `web`, and filtering by name would show the
+    # other project's route while hiding this project's manual `up` routes.
     found = find_project_file()
     if found is not None:
-        try:
-            declared = {r.name for r in load_project_file(found).routes}
-        except ProjectFileError as e:
-            s.fail(str(e))
-        routes = [r for r in routes if r.name in declared]
+        source = str(found)
+        mine = [r for r in routes if r.source == source]
+        hidden = len(routes) - len(mine)
+        routes = mine
+        if hidden:
+            s.console.print(
+                f"[dim]({hidden} other route(s) on this machine do not belong to "
+                "this project; hidden)[/dim]"
+            )
     if not routes:
         s.console.print("(no routes)")
         raise typer.Exit(EXIT_OK)

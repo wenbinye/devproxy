@@ -256,6 +256,77 @@ def test_ls_sorts_routes_by_name(env, monkeypatch):
     assert positions == sorted(positions), f"should be sorted by name:\n{res.output}"
 
 
+def _seed_routes_with_source(state_dir: Path, routes: list[dict]) -> None:
+    """Seed routes.json with optional `source` fields (the project that registered each route)."""
+    state_dir.mkdir(parents=True, exist_ok=True)
+    (state_dir / "routes.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "domain_suffix": "test",
+                "routes": [
+                    {
+                        "name": r["name"],
+                        "domain": f"{r['name']}.test",
+                        "port": r["port"],
+                        "mode": r.get("mode", "up"),
+                        "upstream": f"127.0.0.1:{r['port']}",
+                        **({"source": r["source"]} if r.get("source") else {}),
+                    }
+                    for r in routes
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_ls_inside_a_project_filters_by_source_and_reports_the_rest(env, monkeypatch, tmp_path):
+    """项目内 ls 按 route.source 过滤（与 down/prune 同规则）。
+
+    跨项目同名路由不串显；不属于本项目的路由（含手动 up 的）被隐藏时，
+    表格下方给出计数提示，避免用户以为路由丢了。
+    """
+    project = tmp_path / "proj-b"
+    project.mkdir(parents=True)
+    (project / "devproxy.toml").write_text(
+        '[[routes]]\nname = "web"\ncommand = ["true"]\n', encoding="utf-8"
+    )
+    monkeypatch.chdir(project)
+    _patch_ctx(monkeypatch, env)
+    my_source = str(project / "devproxy.toml")
+    _seed_routes_with_source(
+        env / "state",
+        [
+            {"name": "web", "port": 42101, "source": my_source},
+            {"name": "web", "port": 42102, "source": "/projects/a/devproxy.toml"},
+            {"name": "db", "port": 42103},  # manual `up`, no source
+        ],
+    )
+    res = CliRunner().invoke(app, ["ls"])
+    assert res.exit_code == 0, res.output
+    assert "42101" in res.output, "this project's web must be listed"
+    assert "42102" not in res.output, "another project's same-name route must not show"
+    assert "42103" not in res.output, "a manual route must not be misattributed to us"
+    assert "2 other route(s)" in res.output, "hidden routes must be counted, not silent"
+
+
+def test_ls_outside_a_project_still_lists_every_route(env, monkeypatch):
+    """项目目录之外（找不到 devproxy.toml）：全部路由照常列出，不做过滤。"""
+    _patch_ctx(monkeypatch, env)
+    _seed_routes_with_source(
+        env / "state",
+        [
+            {"name": "web", "port": 42101, "source": "/projects/a/devproxy.toml"},
+            {"name": "db", "port": 42102},
+        ],
+    )
+    res = CliRunner().invoke(app, ["ls"])
+    assert res.exit_code == 0, res.output
+    assert "42101" in res.output and "42102" in res.output
+    assert "other route(s)" not in res.output
+
+
 def test_config_shows_effective_config(env, monkeypatch):
     _patch_ctx(monkeypatch, env)
     res = CliRunner().invoke(app, ["config"])
