@@ -73,8 +73,9 @@ actions.
 
 ```
 src/devproxy/
-├── cli/          # command layer: one command per file (up / expose / down / ls / logs / trust /
-│   │             #   config / selftest / setup / doctor / uninstall / sync / run)
+├── cli/          # command layer: one command per file (up / expose / down / ls / ps / logs /
+│   │             #   trust / config / selftest / setup / doctor / uninstall / run / init / prune).
+│   │             #   sync.py and stop.py hold no command: up and down dispatch them (project scope)
 │   ├── _shared.py   # shared seams for command modules (console, exit codes, build_context, component wiring);
 │   │                #   commands look up dependencies **at call time** through it, so test doubles take effect
 │   ├── _runtime.py  # exit-code constants and the app entry point
@@ -82,14 +83,17 @@ src/devproxy/
 │   ├── _render.py   # rendering of tables and hints
 │   ├── _typer.py    # Typer argument splitting group (passes arguments after `--` verbatim to the subcommand)
 │   ├── _migrate.py  # command-layer orchestration for migration and rollback
+│   ├── _completion.py # shell completion candidates (route names, service log names)
 │   └── _worker.py   # background up worker process (sync uses it to supervise child processes when starting apps)
+├── daemon/       # detached supervisor behind `up --daemon`: dispatch, readiness wait,
+│                 #   and one supervised up per supervisor process
 ├── core/         # infrastructure: config (config loading and validation), paths (directories and state files),
 │                 #   backup (migration backups), caddy_env (archive of unit environment variables)
 ├── gateway/      # runtime gateway: routes (route model and deterministic rendering), store (transactional writes:
 │                 #   flock → render → validate → write to disk → reload → rollback on failure),
 │                 #   runner (supervision of up's child processes), caddy (Admin API), names (domains and route names),
 │                 #   selftest (isolated self-check), project / sync (project-level declarations),
-│                 #   foreground (run's foreground supervision)
+│                 #   health (the optional HTTP health check), foreground (run's foreground supervision)
 ├── lifecycle/    # environment lifecycle: setup, doctor, uninstall,
 │                 #   migrate/{caddyfile, legacy, install, rollback} (migration and rollback)
 ├── components/   # four deployable components: caddy / certs / dns / dnsmasq;
@@ -104,7 +108,7 @@ Dependency direction (each layer depends only on the layers below it; there are 
 reverse dependencies):
 
 ```
-cli → lifecycle / gateway / components → platform / core
+cli → daemon / lifecycle / gateway / components → platform / core
 ```
 
 - `core` depends on no internal module — it is the bottom layer;
@@ -112,6 +116,9 @@ cli → lifecycle / gateway / components → platform / core
 - `components` depend on `core` + `platform`, plus one **function-local** delayed import
   of `gateway.caddy` (the template that renders the main Caddyfile, avoiding a circular
   dependency);
+- `daemon` depends on `gateway` + `core`, plus one **function-local** delayed import of
+  `cli._context` (context assembly) — the same pattern as components→gateway; the
+  dispatch side (`cli.up`) imports `daemon` normally;
 - `lifecycle` depends on `core` / `gateway` / `components` / `platform`;
 - `cli` depends on all of them.
 

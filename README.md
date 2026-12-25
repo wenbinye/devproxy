@@ -30,7 +30,7 @@ devproxy up api -- npm run dev
 |---|---|
 | **One command for the whole stack** | `devproxy setup` installs Caddy + dnsmasq, points `*.test` at your machine, trusts the CA in the system store and enables autostart. No config files to write. |
 | **A domain per app, not a port** | `https://api.test` instead of `https://localhost:3000` — shareable with the team, and the browser stops warning about the certificate. |
-| **The route table is a file** | `routes.json` — routes survive a Caddy restart, with no resident daemon to babysit. |
+| **The route table is a file** | `routes.json` — routes survive a Caddy restart, and the route table itself needs no resident process. |
 | **Shareable with the team** | Commit a `devproxy.toml` and everyone runs the same domains. |
 
 ---

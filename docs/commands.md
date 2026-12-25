@@ -27,6 +27,7 @@ Start services. **With a route name** = start a single app in the foreground (th
 
 ```bash
 devproxy up web -- sh -c 'npx vite --port $PORT --host 127.0.0.1'
+devproxy up web --daemon -- sh -c 'npx vite --port $PORT --host 127.0.0.1'
 devproxy up                       # project mode: apply every declaration in devproxy.toml
 ```
 
@@ -36,6 +37,7 @@ devproxy up                       # project mode: apply every declaration in dev
 | `--port N` | Explicit port (allocated automatically by default); an out-of-range value is a usage error, e.g. `devproxy: invalid port 99999: must be between 1 and 65535`; fails outright if it is already in use |
 | `--ready-timeout S` | Ready timeout in seconds (defaults to `ready_timeout` in `config.toml`) |
 | `--health-check PATH` | HTTP health check path (e.g. `/health`) or URL: the route becomes ready only after the app answers with 2xx |
+| `--daemon` | *[single-route mode]* Start the app under a detached supervisor and return once the route is registered and the port answers. The app's output goes to its route log (`devproxy logs <name>`); the supervisor's own messages go to `<state_dir>/supervisors/<name>.log`. The app keeps running after the shell exits; `devproxy down <name>` stops both. Project mode rejects `--daemon` |
 | `--file <path>` | *[project mode]* Explicit `devproxy.toml` (searched upwards from the current directory by default) |
 | `--prune` | *[project mode]* Remove routes deleted from this file (needs `--yes` when non-interactive) |
 | `--yes` | *[project mode]* Non-interactive mode; do not ask |

@@ -36,7 +36,7 @@ devproxy up api -- npm run dev
 |---|---|
 | **整套环境一条命令** | `devproxy setup` 装好 Caddy + dnsmasq、把 `*.test` 指向本机、把 CA 装进系统信任库、开好自启 —— 不用自己写配置文件 |
 | **一个应用一个域名，不是端口** | `https://api.test` 而不是 `https://localhost:3000` —— 能直接发给同事，浏览器也不再报证书警告 |
-| **路由表是文件** | `routes.json` —— Caddy 重启后路由还在，不需要常驻守护进程 |
+| **路由表是文件** | `routes.json` —— Caddy 重启后路由还在，路由表本身不需要常驻进程 |
 | **能和全组共享** | 提交一份 `devproxy.toml`，所有人跑同一套域名 |
 
 ---
