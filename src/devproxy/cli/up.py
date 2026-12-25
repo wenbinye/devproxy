@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import signal
+import subprocess
 from pathlib import Path
 from typing import NoReturn
 
@@ -225,24 +226,32 @@ def _up_daemon(
         extra_env=sibling_env,
         health_check=health_check,
     )
+    proc: subprocess.Popen | None = None
     try:
-        proc = spawn_supervisor(request, sup_log)
-    except OSError as e:
-        s.fail(f"cannot start the supervisor process: {e}")
-    # The supervisor enforces the ready timeout itself; the margin covers its
-    # own startup, reclaiming a same-named route, and store lock contention.
-    timeout = (ready_timeout if ready_timeout is not None else config.ready_timeout) + READY_MARGIN
-    try:
+        try:
+            proc = spawn_supervisor(request, sup_log)
+        except OSError as e:
+            s.fail(f"cannot start the supervisor process: {e}")
+        # The supervisor enforces the ready timeout itself; the margin covers its
+        # own startup, reclaiming a same-named route, and store lock contention.
+        timeout = (
+            ready_timeout if ready_timeout is not None else config.ready_timeout
+        ) + READY_MARGIN
         route, reason = wait_supervisor_ready(store, name, proc, timeout, health_check)
     except KeyboardInterrupt:
         # Ctrl-C while waiting: cancel the start the way the foreground up
         # does -- SIGTERM stops the supervisor, whose own signal path tears
         # down whatever it already started. Without this, a bare traceback
         # would leave the daemon coming up after the user said stop.
-        try:
-            os.killpg(proc.pid, signal.SIGTERM)
-        except (ProcessLookupError, PermissionError):
-            pass
+        #
+        # The spawn sits inside this try on purpose: a Ctrl-C in the window
+        # between "the supervisor exists" and "the wait started" would
+        # otherwise leave the supervisor running with nobody watching it.
+        if proc is not None:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                pass
         raise typer.Exit(130) from None
     if route is None:
         _fail_daemon_start(reason, proc, sup_log, app_log)

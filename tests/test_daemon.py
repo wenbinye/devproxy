@@ -479,7 +479,12 @@ def test_ctrl_c_while_waiting_cancels_the_daemon_start(daemon_env):
     )
     try:
         # The app sleeps for 5 minutes, so the CLI is still waiting here.
-        time.sleep(1.5)
+        # Wait for the supervisor to actually exist before the signal: a
+        # fixed sleep races the supervisor's startup under load, and the
+        # signal could then land before the CLI even reached its wait loop.
+        assert wait_until(lambda: _pgrep("devproxy.daemon.supervisor"), timeout=30), (
+            "the supervisor was never started"
+        )
         assert proc.poll() is None, "the CLI must still be waiting for the daemon"
         proc.send_signal(signal.SIGINT)
         rc = proc.wait(timeout=30)
