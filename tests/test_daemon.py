@@ -565,6 +565,30 @@ def test_project_failure_quotes_the_apps_own_output(daemon_env, monkeypatch):
         _cleanup(daemon_env)
 
 
+def test_project_failure_shows_the_reason_exactly_once(daemon_env, monkeypatch):
+    """The reason must appear once. The worker's own report lands in the same
+    route log as the app's output; if the report quotes the output again, the
+    reader sees every line twice (sync's block + the worker's embedded
+    quote)."""
+    app_script = daemon_env.tmp / "failing_app.sh"
+    app_script.write_text(
+        "#!/bin/sh\necho failed to bind: Address already in use >&2\nsleep 0.3\nexit 98\n",
+        encoding="utf-8",
+    )
+    app_script.chmod(0o755)
+    project_dir = _project_dir(
+        daemon_env.tmp, f'[[routes]]\nname = "web"\ncommand = ["{app_script}"]\n'
+    )
+    monkeypatch.chdir(project_dir)
+    try:
+        res = CliRunner().invoke(app, ["up"])
+        assert res.exit_code == 1, res.output
+        assert res.output.count("failed to bind: Address already in use") == 1, res.output
+        assert "route log:" in res.output, res.output
+    finally:
+        _cleanup(daemon_env)
+
+
 def test_project_ready_timeout_names_the_route_log(daemon_env, monkeypatch):
     """The app never binds the port: the ready-timeout failure points at the
     route log and quotes the app's own output."""

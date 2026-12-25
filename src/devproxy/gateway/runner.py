@@ -156,8 +156,23 @@ def _app_log_context(req: UpRequest) -> tuple[Path, list[str]] | None:
 
 
 def _app_log_suffix(req: UpRequest) -> str:
-    """The block a failure message gets: where the app's output is, and what
-    it said. Empty when the output was not captured into a file."""
+    """The block a failure message gets about the app's output. Empty when
+    the output was not captured into a file.
+
+    How much is quoted depends on where this message will land:
+
+    - No supervisor (the sync worker): the message is written to the route
+      log -- the very file the app's output is in -- and the sync summary
+      quotes that file's tail. Quoting the output here too would show every
+      line twice, so a pointer to the file is enough.
+    - Daemon supervisor: the message goes to the *supervisor* log, a
+      different file. The quote of the app's output there is the only place
+      the reader sees the real reason, so it is quoted in full.
+    """
+    if req.log_path is None:
+        return ""
+    if req.supervisor_pid is None:
+        return f"\n   app log: {req.log_path}"
     context = _app_log_context(req)
     if context is None:
         return ""
