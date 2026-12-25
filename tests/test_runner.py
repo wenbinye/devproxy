@@ -317,9 +317,15 @@ def test_run_kills_process_on_ready_timeout(paths, tmp_path):
 # A real HTTP server on $PORT: HEALTH_STATUS is what /health (any path) answers
 # with. On a 2xx answer the server shuts itself down, so a run() that reaches
 # the health stage returns instead of blocking in the foreground wait.
+#
+# Deliberately NOT http.server.HTTPServer: its server_bind() runs
+# socket.getfqdn("127.0.0.1"), a reverse-DNS lookup that on macOS can block
+# for tens of seconds (and hang the app before it ever listens -- measured on
+# the GitHub macOS runners). The tests only need "the port answers 2xx", so a
+# plain TCPServer (bind + listen, no name lookup) is the honest fixture.
 _HTTP_APP = """
-import os, threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import os, socketserver, threading
+from http.server import BaseHTTPRequestHandler
 
 STATUS = int(os.environ.get('HEALTH_STATUS', '200'))
 
@@ -336,7 +342,10 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
-SERVER = HTTPServer(('127.0.0.1', int(os.environ['PORT'])), H)
+class Server(socketserver.TCPServer):
+    allow_reuse_address = True
+
+SERVER = Server(('127.0.0.1', int(os.environ['PORT'])), H)
 SERVER.serve_forever()
 """
 
@@ -386,16 +395,27 @@ def test_run_child_exit_during_health_wait_is_reported(paths):
     not a timeout -- the same contract as the TCP stage."""
     paths.ensure_files()
     runner = _runner(paths)
+    # The app answers the probe once with 503 and exits with code 3, so the
+    # exit lands *inside* the health wait (the TCP stage already passed).
+    #
+    # Multi-line on purpose: `class` / `def` cannot be written as a one-liner
+    # with semicolons (that variant was a SyntaxError on every platform and
+    # only "passed" on Linux because the wording happened to match).
     exit_after_one_answer = (
-        "import os,sys;"
-        "from http.server import BaseHTTPRequestHandler,HTTPServer;"
-        "class H(BaseHTTPRequestHandler):"
-        "    protocol_version='HTTP/1.1';"
-        "    def do_GET(self):"
-        "        self.send_response(503);self.send_header('Content-Length','0');self.end_headers();"
-        "        sys.exit(3)"
-        "    def log_message(self,format,*args):pass;"
-        "S=HTTPServer(('127.0.0.1',int(os.environ['PORT'])),H);S.serve_forever()"
+        "import os, socketserver, sys\n"
+        "from http.server import BaseHTTPRequestHandler\n"
+        "class H(BaseHTTPRequestHandler):\n"
+        "    protocol_version = 'HTTP/1.1'\n"
+        "    def do_GET(self):\n"
+        "        self.send_response(503)\n"
+        "        self.send_header('Content-Length', '0')\n"
+        "        self.end_headers()\n"
+        "        sys.exit(3)\n"
+        "    def log_message(self, format, *args):\n"
+        "        pass\n"
+        "class Server(socketserver.TCPServer):\n"
+        "    allow_reuse_address = True\n"
+        "Server(('127.0.0.1', int(os.environ['PORT'])), H).serve_forever()\n"
     )
     with pytest.raises(UpError) as cm:
         runner.run(
@@ -404,7 +424,12 @@ def test_run_child_exit_during_health_wait_is_reported(paths):
             ready_timeout=10,
             health_check="/health",
         )
-    assert "child exited first" in str(cm.value)
+    # Linux reads the real exit status ("child exited first (code=3)"); macOS
+    # has no waitid(WNOWAIT), so an exited child can only be reported as
+    # "child exited before it became ready/... passed" -- both start with
+    # "child exited", which is the contract this test pins.
+    assert "child exited" in str(cm.value)
+    assert "not registered" in str(cm.value)
 
 
 def test_watch_re_registers_when_route_lost_from_caddy(paths):

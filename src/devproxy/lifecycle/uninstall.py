@@ -423,6 +423,18 @@ def _refuse_dangerous_purge_target(label: str, path: Path) -> None:
             "(write an absolute path for storage / caddy_bin in config.toml); "
             "nothing was deleted"
         )
+    # macOS maps root-level paths (/home, /tmp, /var ...) through firmlinks
+    # and autofs to deep real locations (/System/Volumes/Data/home): the
+    # "too shallow" judgment must look at the path the user wrote, *before*
+    # resolve() -- otherwise the classic "/home" typo sails past the guard on
+    # macOS and purge would recurse into it. "/" itself is left to the more
+    # specific root check below.
+    if expanded != Path(expanded.anchor) and len(expanded.parts) < 3:
+        raise RuntimeError(
+            f"refusing to purge {label} {expanded!s}: the path is too shallow "
+            "to be a tool-owned directory; "
+            "check storage / caddy_bin in config.toml (nothing was deleted)"
+        )
     resolved = expanded.resolve()
     home = Path.home().resolve()
     reason = None

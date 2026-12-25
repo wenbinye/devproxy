@@ -68,9 +68,14 @@ time.sleep(3)
 """
 
 # An app that speaks HTTP: /health answers with HEALTH_STATUS.
+#
+# A plain TCPServer, not http.server.HTTPServer: HTTPServer.server_bind()
+# runs socket.getfqdn("127.0.0.1") (a reverse-DNS lookup) which on macOS can
+# block for tens of seconds -- the app then never starts listening and the
+# ready wait times out (measured on the GitHub macOS runners).
 APP_HTTP = """
-import os
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import os, socketserver
+from http.server import BaseHTTPRequestHandler
 
 STATUS = int(os.environ.get('HEALTH_STATUS', '200'))
 
@@ -85,7 +90,10 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
-HTTPServer(('127.0.0.1', int(os.environ['PORT'])), H).serve_forever()
+class Server(socketserver.TCPServer):
+    allow_reuse_address = True
+
+Server(('127.0.0.1', int(os.environ['PORT'])), H).serve_forever()
 """
 
 # Foreground regression: bind, take one probe, print, exit 0. The output must
@@ -514,8 +522,8 @@ time.sleep(60)
 """
 
 APP_HTTP_503 = """
-import os
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import os, socketserver
+from http.server import BaseHTTPRequestHandler
 
 print('web server starting on port', os.environ['PORT'], flush=True)
 
@@ -528,7 +536,10 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
-HTTPServer(('127.0.0.1', int(os.environ['PORT'])), H).serve_forever()
+class Server(socketserver.TCPServer):
+    allow_reuse_address = True
+
+Server(('127.0.0.1', int(os.environ['PORT'])), H).serve_forever()
 """
 
 
