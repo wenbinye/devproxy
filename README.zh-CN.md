@@ -169,6 +169,10 @@ devproxy up codeup -- sh -c 'npx vite --port $PORT --host 127.0.0.1'
 # 给已经在跑的服务开域名（不启动它）
 devproxy expose console --port 3000
 
+# 启动一个不随终端消失的服务：路由就绪后 up 即返回，应用在独立监督进程下
+# 继续运行（停止用 `devproxy down api`，输出看 `devproxy logs api`）
+devproxy up api --daemon -- npm run dev
+
 devproxy ls                 # 路由清单（含可达性）
 devproxy down codeup        # 注销路由（子进程也一并收掉）
 devproxy logs caddy         # 跟随日志（Ctrl-C 退出，不会自己结束）
@@ -176,6 +180,13 @@ devproxy logs caddy         # 跟随日志（Ctrl-C 退出，不会自己结束�
 # 项目里有一份 devproxy.toml（提交进仓库、全组共享）时：
 devproxy up               # 按声明同步路由
 ```
+
+### `--daemon`：不随终端消失的服务
+
+不带参数的 `devproxy up` 是前台模式，Ctrl-C 会停掉应用。加 `--daemon` 后，
+`up` 派发一个独立的监督进程并在路由就绪后立即返回：终端关掉应用照常运行，
+输出进 `devproxy logs <name>`，停止方式是 `devproxy down <name>`。
+`up --daemon` 还在等待期间按 Ctrl-C 会取消本次启动。
 
 ### CA 根证书是在第一条路由注册之后才存在的
 
@@ -215,7 +226,7 @@ Caddy 的内部 CA **在第一次加载 `tls internal` 站点时**才生成 —�
 | `devproxy setup` | 部署本地开发环境（幂等，可重复执行） |
 | `devproxy setup --rollback <备份目录>` | 按备份目录回滚（见「迁移与回滚」） |
 | `devproxy doctor` | 体检所有前置条件（静态检查：文件在位、服务在跑、证书已装、单元指向本工具），缺什么给什么修复命令 |
-| `devproxy up <name> [--port N] [--ready-timeout S] -- CMD...` | 分配端口、启动命令、注册 `https://<name>.test` |
+| `devproxy up <name> [--port N] [--ready-timeout S] [--daemon] -- CMD...` | 分配端口、启动命令、注册 `https://<name>.test`；`--daemon` 时应用运行在独立监督进程下，`up` 在路由就绪后立即返回 |
 | `devproxy expose <name> --port N` | 给已在运行的服务开域名，注册后立即返回，路由常驻（上游暂时无响应时只告警，路由照样注册） |
 | `devproxy down <name>` | 注销路由；若该路由的子进程还在，一并收掉 |
 | `devproxy ls` / `devproxy ps` | 列出所有已注册路由（含可达性），按应用名升序 |
