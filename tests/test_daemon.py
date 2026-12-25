@@ -1,0 +1,736 @@
+"""`devproxy up --daemon` 的行为测试。
+
+两层：
+
+- **端到端（真进程）**：一个假的 caddy 二进制（validate/reload 一律成功）
+  加一个假的 Admin API server（is_alive 为真）撑起**真实的** build_context，
+  于是 `up --daemon` 会拉起真实的监督进程、真实的子进程，走真实的路由表
+  事务。断言落在进程、路由表与日志文件本身。
+- **单元**：wait_supervisor_ready 的各个分支、sup_pid 的序列化兼容、
+  down / prune / reclaim 的信号顺序。
+
+"真进程"是这里的关键：daemon 语义的一半（监督进程活着、子进程活着、
+进程组、信号、注销路由）在单进程里 mock 不出来。
+"""
+
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from devproxy.cli import app
+from devproxy.core.config import Config
+from devproxy.core.paths import Paths
+from devproxy.daemon import supervisor as sup
+from devproxy.gateway.routes import Route
+from devproxy.gateway.routes import load_table
+from devproxy.gateway.runner import UpRunner
+from devproxy.gateway.runner import pid_is_running
+from devproxy.gateway.runner import reachable
+from devproxy.gateway.runner import stop_process_group
+from devproxy.gateway.store import RouteStore
+
+from .support import wait_until
+
+# The app under the daemon: bind $PORT and hold it. The readiness probes
+# (the supervisor's and up's) connect through the listen backlog -- the app
+# never has to accept anything.
+APP_HOLD_PORT = """
+import os, socket, time
+print('daemon app ready on', os.environ['PORT'], flush=True)
+sock = socket.socket()
+sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+sock.bind(('127.0.0.1', int(os.environ['PORT'])))
+sock.listen(8)
+time.sleep(300)
+"""
+
+# The same, but it leaves on its own ~2s after binding: long enough for
+# `up --daemon` to see the route and the port, short enough that the test
+# watches the supervisor deregister and exit.
+APP_EXIT_AFTER_2S = """
+import os, socket, time
+sock = socket.socket()
+sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+sock.bind(('127.0.0.1', int(os.environ['PORT'])))
+sock.listen(8)
+time.sleep(2)
+"""
+
+# Foreground regression: bind, take one probe, print, exit 0. The output must
+# stay on the terminal -- no log capture, no supervisor.
+APP_LISTEN_AND_EXIT = """
+import os, socket
+sock = socket.socket()
+sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+sock.bind(('127.0.0.1', int(os.environ['PORT'])))
+sock.listen(8)
+sock.settimeout(5)
+try:
+    conn, _ = sock.accept()
+    conn.close()
+except OSError:
+    pass
+print('hello from foreground app', flush=True)
+"""
+
+
+class FakeCaddy:
+    """Fake Caddy: validate/reload always succeed."""
+
+    def validate(self, caddyfile=None):
+        return True, "ok"
+
+    def reload(self, caddyfile=None):
+        return True, "ok"
+
+
+class FakeAdmin:
+    """Fake Admin API client."""
+
+    def is_alive(self):
+        return True
+
+    def api(self, method, path, body=None):
+        return 200, {}
+
+
+class _AdminHandler(BaseHTTPRequestHandler):
+    """Minimal stand-in for Caddy's Admin API: /config/ answers 200.
+
+    That is all the real CaddyAdmin needs -- is_alive() and the heartbeat's
+    structural host check. The heartbeat re-registering a route is harmless in
+    a short test.
+    """
+
+    def do_GET(self):
+        body = b'{"apps": {}}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format, *args):
+        pass
+
+
+@dataclass
+class DaemonEnv:
+    """The temporary environment the daemon chain runs in."""
+
+    tmp: Path
+    config_dir: Path
+    state_dir: Path
+    server: ThreadingHTTPServer
+
+    @property
+    def routes_json(self) -> Path:
+        return self.state_dir / "routes.json"
+
+    def routes(self) -> list[dict]:
+        if not self.routes_json.exists():
+            return []
+        table = json.loads(self.routes_json.read_text(encoding="utf-8"))
+        return list(table.get("routes", []))
+
+    def route(self, name: str) -> dict | None:
+        return next((r for r in self.routes() if r["name"] == name), None)
+
+    def supervisor_log(self, name: str) -> Path:
+        return self.state_dir / "supervisors" / f"{name}.log"
+
+    def app_log(self, name: str) -> Path:
+        return self.state_dir / "logs" / "routes" / f"{name}.log"
+
+    def stop_admin(self) -> None:
+        """Make the Admin API unreachable (as if Caddy were not running)."""
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def daemon_env(tmp_path, monkeypatch):
+    """A working environment for the whole daemon chain.
+
+    The fake caddy binary and the fake Admin API server make the **real**
+    build_context work inside the real supervisor subprocess -- no stubbing
+    of the process boundary, which is where the daemon semantics live.
+    """
+    config_dir = tmp_path / "config"
+    state_dir = tmp_path / "state"
+    data_dir = tmp_path / "data"
+    config_dir.mkdir()
+    caddy_bin = tmp_path / "caddy"
+    caddy_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    caddy_bin.chmod(0o755)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _AdminHandler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    admin_port = server.server_address[1]
+    (config_dir / "config.toml").write_text(
+        f'caddy_bin = "{caddy_bin}"\n'
+        f'admin_addr = "127.0.0.1:{admin_port}"\n'
+        f'storage = "{data_dir}"\n'
+        "ready_timeout = 10\n",
+        encoding="utf-8",
+    )
+    # up/expose require the main Caddyfile to exist
+    (config_dir / "Caddyfile").write_text("# test Caddyfile\n", encoding="utf-8")
+    monkeypatch.setenv("DEVPROXY_CONFIG_DIR", str(config_dir))
+    monkeypatch.setenv("DEVPROXY_STATE_DIR", str(state_dir))
+    monkeypatch.setenv("DEVPROXY_DATA_DIR", str(data_dir))
+    env = DaemonEnv(tmp=tmp_path, config_dir=config_dir, state_dir=state_dir, server=server)
+    try:
+        yield env
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def _up_daemon(name: str, script: str, *extra: str):
+    """`devproxy up <name> --daemon -- python -c <script>`."""
+    return CliRunner().invoke(
+        app, ["up", name, "--daemon", *extra, "--", sys.executable, "-c", script]
+    )
+
+
+def _down(name: str):
+    return CliRunner().invoke(app, ["down", name])
+
+
+def _cleanup(env: DaemonEnv) -> None:
+    """Stop whatever a test left behind (best effort)."""
+    for route in env.routes():
+        _down(route["name"])
+
+
+def _pgrep(pattern: str) -> bool:
+    """Whether a process matching the pattern exists."""
+    result = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True, timeout=10)
+    return bool(result.stdout.strip())
+
+
+# --------------------------------------------------------------- end to end
+
+
+def test_up_daemon_returns_after_route_and_port_are_ready(daemon_env):
+    """`up --daemon` returns as soon as the route is registered and the port
+    answers -- and the supervisor keeps running afterwards."""
+    try:
+        res = _up_daemon("web", APP_HOLD_PORT)
+        assert res.exit_code == 0, res.output
+        assert "https://web.test" in res.output
+
+        route = daemon_env.route("web")
+        assert route is not None, "the route must be registered"
+        assert route["sup_pid"], "the supervisor pid must be in the route table"
+        assert route["sup_proc_start"], "the supervisor's identity must be recorded too"
+        assert route["pid"], "the app's pid must be in the route table"
+        assert route["mode"] == "up"
+
+        # The supervisor and the app are two separate processes, both alive.
+        assert pid_is_running(route["sup_pid"])
+        assert pid_is_running(route["pid"])
+        assert route["sup_pid"] != route["pid"]
+        assert reachable(route["port"])
+
+        # The supervisor's own log exists; the app's output went to the route log.
+        assert daemon_env.supervisor_log("web").exists()
+        app_log = daemon_env.app_log("web")
+        assert wait_until(
+            lambda: app_log.exists() and "daemon app ready" in app_log.read_text(encoding="utf-8")
+        ), "the app's output must be captured in its route log"
+    finally:
+        _cleanup(daemon_env)
+
+
+def test_down_stops_the_supervisor_and_the_app(daemon_env):
+    """down takes down the supervisor first; the supervisor's own cleanup
+    stops the app and the route disappears."""
+    try:
+        assert _up_daemon("web", APP_HOLD_PORT).exit_code == 0
+        route = daemon_env.route("web")
+        assert route is not None
+        sup_pid, app_pid = route["sup_pid"], route["pid"]
+
+        res = _down("web")
+        assert res.exit_code == 0, res.output
+
+        assert wait_until(lambda: not pid_is_running(sup_pid)), "the supervisor must exit"
+        assert wait_until(lambda: not pid_is_running(app_pid)), "the app must exit"
+        assert wait_until(lambda: daemon_env.route("web") is None), "the route must be gone"
+    finally:
+        _cleanup(daemon_env)
+
+
+def test_app_exit_deregisters_the_route_and_ends_the_supervisor(daemon_env):
+    """The app leaves on its own -> the supervisor unregisters the route and
+    exits (the foreground semantics, now in a detached process)."""
+    try:
+        res = _up_daemon("web", APP_EXIT_AFTER_2S)
+        assert res.exit_code == 0, res.output
+        route = daemon_env.route("web")
+        assert route is not None, "the route was registered while the app was alive"
+        sup_pid = route["sup_pid"]
+
+        assert wait_until(lambda: daemon_env.route("web") is None, timeout=30), (
+            "the supervisor must unregister the route when the app exits"
+        )
+        assert wait_until(lambda: not pid_is_running(sup_pid)), "the supervisor must exit too"
+    finally:
+        _cleanup(daemon_env)
+
+
+def test_killed_supervisor_leaves_the_app_running_and_the_route_orphaned(daemon_env):
+    """kill -9 the supervisor: the app survives (daemon semantics), the route
+    stays registered -- and a later up reclaims the orphan."""
+    try:
+        assert _up_daemon("web", APP_HOLD_PORT).exit_code == 0
+        route = daemon_env.route("web")
+        assert route is not None
+        old_sup, old_app, old_port = route["sup_pid"], route["pid"], route["port"]
+
+        os.kill(old_sup, signal.SIGKILL)
+        assert wait_until(lambda: not pid_is_running(old_sup)), "the supervisor must be gone"
+
+        # The app is in its own session: killing the supervisor does not touch it.
+        assert pid_is_running(old_app), "the app must survive its supervisor"
+        assert reachable(old_port)
+        assert daemon_env.route("web") is not None, "the route stays registered (orphan)"
+
+        # A same-named up reclaims the orphan: the old app is stopped, a new
+        # supervisor takes over.
+        res = _up_daemon("web", APP_HOLD_PORT)
+        assert res.exit_code == 0, res.output
+        assert wait_until(lambda: not pid_is_running(old_app)), "the orphan must be reclaimed"
+        new_route = daemon_env.route("web")
+        assert new_route is not None
+        assert new_route["sup_pid"] != old_sup
+        assert pid_is_running(new_route["sup_pid"])
+    finally:
+        _cleanup(daemon_env)
+
+
+def test_down_clears_an_orphaned_daemon(daemon_env):
+    """down on an orphan: the app group is stopped and the route is gone."""
+    try:
+        assert _up_daemon("web", APP_HOLD_PORT).exit_code == 0
+        route = daemon_env.route("web")
+        assert route is not None
+        sup_pid, app_pid = route["sup_pid"], route["pid"]
+
+        os.kill(sup_pid, signal.SIGKILL)
+        assert wait_until(lambda: not pid_is_running(sup_pid))
+
+        res = _down("web")
+        assert res.exit_code == 0, res.output
+        assert wait_until(lambda: not pid_is_running(app_pid)), (
+            "down must stop the app of an orphaned daemon"
+        )
+        assert daemon_env.route("web") is None
+    finally:
+        _cleanup(daemon_env)
+
+
+def test_daemon_start_without_caddy_exits_3_like_the_foreground(daemon_env):
+    """Caddy not running is an unmet precondition -- the daemon reports the
+    same exit code the foreground up would, and points at the supervisor log."""
+    daemon_env.stop_admin()
+    try:
+        res = _up_daemon("web", APP_HOLD_PORT)
+        assert res.exit_code == 3, res.output
+        assert "supervisor log:" in res.output, "the failure must say where to look"
+        log = daemon_env.supervisor_log("web")
+        assert wait_until(lambda: log.exists() and log.read_text(encoding="utf-8").strip())
+        assert "Caddy is not running" in log.read_text(encoding="utf-8")
+    finally:
+        _cleanup(daemon_env)
+
+
+def test_daemon_start_with_a_broken_command_reports_the_cause(daemon_env):
+    """A command that cannot be started: the supervisor's message reaches the
+    terminal and the exit code is a runtime failure."""
+    try:
+        res = CliRunner().invoke(
+            app, ["up", "web", "--daemon", "--", str(daemon_env.tmp / "does-not-exist")]
+        )
+        assert res.exit_code == 1, res.output
+        assert "cannot start command" in res.output
+        assert "supervisor log:" in res.output
+    finally:
+        _cleanup(daemon_env)
+
+
+def test_foreground_up_is_unchanged(daemon_env, capfd):
+    """Without --daemon nothing moves: the output stays on the terminal (the
+    app writes to the process's own stdout fd -- CliRunner's buffer never sees
+    it), no supervisor, no log capture, and the route is gone when the app
+    exits."""
+    try:
+        res = CliRunner().invoke(
+            app, ["up", "web", "--", sys.executable, "-c", APP_LISTEN_AND_EXIT]
+        )
+        assert res.exit_code == 0, res.output
+        assert "hello from foreground app" in capfd.readouterr().out
+        assert daemon_env.route("web") is None, "the foreground up deregisters on exit"
+        assert not daemon_env.app_log("web").exists(), (
+            "the foreground output must not be captured in a log file"
+        )
+        assert not daemon_env.supervisor_log("web").exists()
+    finally:
+        _cleanup(daemon_env)
+
+
+def test_project_mode_rejects_daemon(daemon_env):
+    """Project mode (no route name) has no daemon yet -- a usage error, not a
+    silent fallback to the foreground path."""
+    res = CliRunner().invoke(app, ["up", "--daemon", "--", sys.executable, "-c", "pass"])
+    assert res.exit_code == 2, res.output
+    assert "--daemon" in res.output
+
+
+def test_ctrl_c_while_waiting_cancels_the_daemon_start(daemon_env):
+    """Ctrl-C during the wait cancels the start like the foreground up does:
+    the supervisor and the app are gone, and nothing is left registered."""
+    marker = "devproxy-daemon-cancel-marker"
+    app_file = daemon_env.tmp / "cancel_app.py"
+    app_file.write_text(f"import time\ntime.sleep(300)  # {marker}\n", encoding="utf-8")
+    cli_file = daemon_env.tmp / "cancel_cli.py"
+    cli_file.write_text(
+        "import sys\n"
+        "sys.argv = ['devproxy', 'up', 'web', '--daemon', '--', "
+        f"{sys.executable!r}, {str(app_file)!r}]\n"
+        "from devproxy.cli import main\n"
+        "main()\n",
+        encoding="utf-8",
+    )
+    proc = subprocess.Popen(
+        [sys.executable, str(cli_file)],
+        env=dict(os.environ),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        # The app sleeps for 5 minutes, so the CLI is still waiting here.
+        time.sleep(1.5)
+        assert proc.poll() is None, "the CLI must still be waiting for the daemon"
+        proc.send_signal(signal.SIGINT)
+        rc = proc.wait(timeout=30)
+        assert rc == 130, f"Ctrl-C must exit 130 (128+SIGINT), got {rc}"
+        assert wait_until(lambda: not _pgrep("devproxy.daemon.supervisor")), (
+            "the supervisor must not survive the cancelled start"
+        )
+        assert wait_until(lambda: not _pgrep(marker)), "the app must not survive either"
+        assert daemon_env.route("web") is None
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=10)
+        _cleanup(daemon_env)
+
+
+# ------------------------------------------------------------------- units
+
+
+def _store(tmp_path) -> tuple[RouteStore, Config]:
+    paths = Paths(tmp_path / "config", tmp_path / "state", tmp_path / "data")
+    cfg = Config(storage=str(paths.data_dir))
+    return RouteStore(paths, cfg, FakeCaddy()), cfg
+
+
+def _sleeper() -> subprocess.Popen:
+    return subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True
+    )
+
+
+def test_wait_supervisor_ready_times_out_when_no_route_appears(tmp_path):
+    store, _ = _store(tmp_path)
+    proc = _sleeper()
+    try:
+        route, reason = sup.wait_supervisor_ready(store, "web", proc, timeout=0.5)
+        assert route is None
+        assert "timed out" in reason
+    finally:
+        stop_process_group(proc, proc.pid)
+
+
+def test_wait_supervisor_ready_ignores_a_route_of_another_supervisor(tmp_path):
+    """A same-named route left over from an earlier run must not satisfy the
+    wait -- only the route of THIS supervisor counts."""
+    store, _ = _store(tmp_path)
+    store.mutate(
+        lambda t: t.upsert(
+            Route(
+                name="web",
+                domain="web.test",
+                port=42133,
+                mode="up",
+                upstream="127.0.0.1:42133",
+                sup_pid=999_999,
+            )
+        )
+    )
+    proc = _sleeper()
+    try:
+        route, reason = sup.wait_supervisor_ready(store, "web", proc, timeout=0.5)
+        assert route is None
+        assert "timed out" in reason
+    finally:
+        stop_process_group(proc, proc.pid)
+
+
+def test_wait_supervisor_ready_reports_a_supervisor_that_exited(tmp_path):
+    store, _ = _store(tmp_path)
+    proc = subprocess.Popen([sys.executable, "-c", "import sys; sys.exit(7)"])
+    proc.wait()
+    route, reason = sup.wait_supervisor_ready(store, "web", proc, timeout=5)
+    assert route is None
+    assert "exited" in reason and "7" in reason
+
+
+def test_wait_supervisor_ready_succeeds_when_route_and_port_are_ready(tmp_path):
+    store, _ = _store(tmp_path)
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(1)
+    port = sock.getsockname()[1]
+    proc = _sleeper()
+    try:
+        store.mutate(
+            lambda t: t.upsert(
+                Route(
+                    name="web",
+                    domain="web.test",
+                    port=port,
+                    mode="up",
+                    upstream=f"127.0.0.1:{port}",
+                    sup_pid=proc.pid,
+                )
+            )
+        )
+        route, reason = sup.wait_supervisor_ready(store, "web", proc, timeout=5)
+        assert route is not None and reason == ""
+        assert route.port == port
+    finally:
+        sock.close()
+        stop_process_group(proc, proc.pid)
+
+
+def test_wait_supervisor_ready_fails_when_the_port_stays_silent(tmp_path, monkeypatch):
+    """The route is registered but the port does not answer: the app died
+    right after becoming ready -- report it instead of waiting out the
+    timeout."""
+    monkeypatch.setattr(sup, "PORT_GRACE", 0.4)
+    store, _ = _store(tmp_path)
+    proc = _sleeper()
+    try:
+        store.mutate(
+            lambda t: t.upsert(
+                Route(
+                    name="web",
+                    domain="web.test",
+                    port=42133,
+                    mode="up",
+                    upstream="127.0.0.1:42133",
+                    sup_pid=proc.pid,
+                )
+            )
+        )
+        route, reason = sup.wait_supervisor_ready(store, "web", proc, timeout=30)
+        assert route is None
+        assert "does not answer" in reason
+    finally:
+        stop_process_group(proc, proc.pid)
+
+
+def test_route_serializes_the_supervisor_pid():
+    route = Route(
+        name="web",
+        domain="web.test",
+        port=8080,
+        mode="up",
+        upstream="127.0.0.1:8080",
+        pid=100,
+        proc_start="11",
+        sup_pid=200,
+        sup_proc_start="22",
+    )
+    restored = Route.from_dict(json.loads(json.dumps(route.to_dict())))
+    assert restored.sup_pid == 200
+    assert restored.sup_proc_start == "22"
+
+
+def test_a_route_without_a_supervisor_has_no_supervisor_keys():
+    route = Route(name="web", domain="web.test", port=8080, mode="up", upstream="127.0.0.1:8080")
+    data = route.to_dict()
+    assert "sup_pid" not in data
+    assert "sup_proc_start" not in data
+
+
+def test_an_old_routes_file_without_sup_keys_is_readable(tmp_path):
+    """Route tables written before the daemon mode have no sup_pid key."""
+    path = tmp_path / "routes.json"
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "domain_suffix": "test",
+                "routes": [
+                    {
+                        "name": "web",
+                        "domain": "web.test",
+                        "port": 8080,
+                        "mode": "up",
+                        "upstream": "127.0.0.1:8080",
+                        "pid": 100,
+                        "proc_start": "11",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    table = load_table(path)
+    assert table.routes[0].sup_pid is None
+    assert table.routes[0].sup_proc_start is None
+
+
+@pytest.fixture
+def cli_store(tmp_path, monkeypatch):
+    """A store with a fake Caddy, wired into the CLI's context seam."""
+    paths = Paths(tmp_path / "config", tmp_path / "state", tmp_path / "data")
+    paths.ensure_files()
+    paths.caddyfile.write_text("# test Caddyfile\n", encoding="utf-8")
+    cfg = Config(storage=str(paths.data_dir))
+    store = RouteStore(paths, cfg, FakeCaddy())
+    monkeypatch.setattr(
+        "devproxy.cli._shared.build_context",
+        lambda *a, **k: (paths, cfg, store, FakeAdmin()),
+    )
+    return paths, store
+
+
+def test_down_signals_the_supervisor_before_the_app_group(cli_store, monkeypatch):
+    """The supervisor owns the app's lifecycle: it is signalled first, the app
+    group is the fallback."""
+    _, store = cli_store
+    calls: list[tuple[int, str | None]] = []
+    monkeypatch.setattr(
+        "devproxy.cli._shared.kill_pid_group",
+        lambda pid, proc_start=None: calls.append((pid, proc_start)),
+    )
+    store.mutate(
+        lambda t: t.upsert(
+            Route(
+                name="web",
+                domain="web.test",
+                port=42133,
+                mode="up",
+                upstream="127.0.0.1:42133",
+                pid=4242,
+                proc_start="111",
+                sup_pid=4243,
+                sup_proc_start="222",
+            )
+        )
+    )
+    res = CliRunner().invoke(app, ["down", "web"])
+    assert res.exit_code == 0, res.output
+    assert calls == [(4243, "222"), (4242, "111")]
+
+
+def test_ls_marks_daemon_routes(cli_store):
+    _, store = cli_store
+    store.mutate(
+        lambda t: t.upsert(
+            Route(
+                name="web",
+                domain="web.test",
+                port=42133,
+                mode="up",
+                upstream="127.0.0.1:42133",
+                sup_pid=4243,
+            )
+        )
+    )
+    store.mutate(
+        lambda t: t.upsert(
+            Route(
+                name="plain", domain="plain.test", port=42134, mode="up", upstream="127.0.0.1:42134"
+            )
+        )
+    )
+    res = CliRunner().invoke(app, ["ls"])
+    assert res.exit_code == 0, res.output
+    assert "up [daemon]" in res.output
+    assert res.output.count("[daemon]") == 1, "only the daemon route carries the badge"
+
+
+def test_reclaim_stops_the_supervisor_before_the_app_group(tmp_path, monkeypatch):
+    """A same-named up takes over a daemon route: the old supervisor is
+    stopped first (it stops the app group itself), the app group is the
+    fallback."""
+    store, cfg = _store(tmp_path)
+    calls: list[tuple[int, str | None]] = []
+    monkeypatch.setattr(
+        "devproxy.gateway.runner.kill_pid_group",
+        lambda pid, proc_start=None: calls.append((pid, proc_start)),
+    )
+    store.mutate(
+        lambda t: t.upsert(
+            Route(
+                name="web",
+                domain="web.test",
+                port=42133,
+                mode="up",
+                upstream="127.0.0.1:42133",
+                pid=4242,
+                proc_start="111",
+                sup_pid=4243,
+                sup_proc_start="222",
+            )
+        )
+    )
+    runner = UpRunner(store, cfg, FakeAdmin())
+    runner._reclaim_existing("web")
+    assert calls == [(4243, "222"), (4242, "111")]
+    assert store.get("web") is None
+
+
+def test_prune_routes_stops_the_supervisor_before_the_app_group(tmp_path, monkeypatch):
+    from devproxy.gateway import sync
+
+    store, cfg = _store(tmp_path)
+    calls: list[tuple[int, str | None]] = []
+    monkeypatch.setattr(
+        "devproxy.gateway.sync.kill_pid_group",
+        lambda pid, proc_start=None: calls.append((pid, proc_start)),
+    )
+    route = Route(
+        name="web",
+        domain="web.test",
+        port=42133,
+        mode="up",
+        upstream="127.0.0.1:42133",
+        pid=4242,
+        proc_start="111",
+        sup_pid=4243,
+        sup_proc_start="222",
+    )
+    store.mutate(lambda t: t.upsert(route))
+    sync.prune_routes(store, [route])
+    assert calls == [(4243, "222"), (4242, "111")]
