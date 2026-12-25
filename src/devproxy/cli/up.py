@@ -1,16 +1,22 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import NoReturn
 
 import typer
 
 from devproxy.cli import _shared as s
 from devproxy.cli import app
+from devproxy.cli._shared import EXIT_FAIL
 from devproxy.cli._shared import EXIT_OK
 from devproxy.cli._shared import EXIT_PRECONDITION
 from devproxy.cli._shared import EXIT_USAGE
 from devproxy.core.config import READY_TIMEOUT_MAX
 from devproxy.core.config import READY_TIMEOUT_MIN
+from devproxy.daemon.supervisor import READY_MARGIN
+from devproxy.daemon.supervisor import spawn_supervisor
+from devproxy.daemon.supervisor import supervisor_log_path
+from devproxy.daemon.supervisor import wait_supervisor_ready
 from devproxy.gateway.health import is_valid_check
 from devproxy.gateway.names import InvalidNameError
 from devproxy.gateway.names import port_env_name
@@ -19,7 +25,9 @@ from devproxy.gateway.project import referenced_port_vars
 from devproxy.gateway.routes import RouteTableError
 from devproxy.gateway.runner import PreconditionError
 from devproxy.gateway.runner import UpError
+from devproxy.gateway.runner import UpRequest
 from devproxy.gateway.store import RouteStoreError
+from devproxy.gateway.sync import route_log_path
 
 
 def _validate_cli_args(
@@ -81,11 +89,24 @@ def up(
     yes: bool = typer.Option(
         False, "--yes", help="[project mode] Non-interactive mode; do not ask"
     ),
+    daemon: bool = typer.Option(
+        False,
+        "--daemon",
+        help="Start the app under a detached supervisor and return once the route is "
+        "registered and the port answers (single-route mode only; the app's output "
+        "goes to its route log, see devproxy logs <name>)",
+    ),
 ) -> None:
     """Allocate a port, start the command, and register https://<name>.test."""
     data = ctx.ensure_object(dict)
     if name is None:
         # Project mode (compose's up -d): apply every declaration in devproxy.toml
+        if daemon:
+            s.fail(
+                "project mode (plain devproxy up) does not support --daemon yet: "
+                "start each route with devproxy up <name> --daemon -- CMD...",
+                EXIT_USAGE,
+            )
         if not data.get("has_sep"):
             from devproxy.cli.sync import run_project_sync
 
@@ -135,6 +156,20 @@ def up(
             "(start that route first, or use a devproxy.toml)"
         )
 
+    if daemon:
+        _up_daemon(
+            name,
+            cmd,
+            paths=paths,
+            config=config,
+            store=store,
+            port=port,
+            ready_timeout=ready_timeout,
+            health_check=health_check,
+            sibling_env=sibling_env,
+        )
+        raise typer.Exit(EXIT_OK)
+
     try:
         rc = runner.run(
             name,
@@ -153,3 +188,74 @@ def up(
         # readiness wait failed
         s.fail(str(e))
     raise typer.Exit(rc)
+
+
+def _up_daemon(
+    name: str,
+    cmd: list[str],
+    *,
+    paths,
+    config,
+    store,
+    port: int | None,
+    ready_timeout: int | None,
+    health_check: str | None,
+    sibling_env: dict[str, str],
+) -> None:
+    """Dispatch the detached supervisor and wait for it to become ready.
+
+    The supervisor owns everything the foreground up would do -- starting the
+    app, the log pump, route registration, signal handling. This side only
+    dispatches it and waits for the two events that make "daemon started"
+    true: the route is in the table under this supervisor, and the port
+    answers.
+    """
+    app_log = route_log_path(paths, name)
+    sup_log = supervisor_log_path(paths, name)
+    request = UpRequest(
+        name=name,
+        cmd=cmd,
+        port=port,
+        ready_timeout=ready_timeout,
+        # The app detaches from the terminal, so its output must go to the
+        # usual route log -- devproxy logs <name> keeps working unchanged.
+        log_path=app_log,
+        extra_env=sibling_env,
+        health_check=health_check,
+    )
+    try:
+        proc = spawn_supervisor(request, sup_log)
+    except OSError as e:
+        s.fail(f"cannot start the supervisor process: {e}")
+    # The supervisor enforces the ready timeout itself; the margin covers its
+    # own startup, reclaiming a same-named route, and store lock contention.
+    timeout = (ready_timeout if ready_timeout is not None else config.ready_timeout) + READY_MARGIN
+    route, reason = wait_supervisor_ready(store, name, proc, timeout, health_check)
+    if route is None:
+        _fail_daemon_start(reason, proc, sup_log, app_log)
+    s.console.print(f"✅ https://{route.domain}  (port {route.port})")
+    s._print_trust_hint_if_needed(paths, config)
+    s.console.print(f"Logs: devproxy logs {name}")
+
+
+def _fail_daemon_start(reason: str, proc, sup_log: Path, app_log: Path) -> NoReturn:
+    """Report a failed daemon start and exit.
+
+    The exit code follows the supervisor's own: it exits 3 for an unmet
+    precondition (Caddy not running, Caddyfile missing) -- the same code the
+    foreground up would produce, so scripts can branch identically.
+    """
+    tail = ""
+    try:
+        lines = sup_log.read_text(encoding="utf-8", errors="replace").splitlines()
+        while lines and not lines[-1].strip():
+            lines.pop()
+        tail = lines[-1].strip() if lines else ""
+    except OSError:
+        pass
+    code = EXIT_PRECONDITION if proc.poll() == 3 else EXIT_FAIL
+    detail = f"\n   supervisor said: {tail}" if tail else ""
+    s.fail(
+        f"{reason}\n   supervisor log: {sup_log}\n   app log: {app_log}{detail}",
+        code,
+    )

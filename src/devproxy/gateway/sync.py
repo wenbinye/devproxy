@@ -393,6 +393,11 @@ def prune_routes(store: RouteStore, routes: list[Route]) -> list[Route]:
 
     store.mutate(apply)
     for route in removed:
+        if route.sup_pid:
+            # Daemon route: the supervisor owns the app group -- it stops the
+            # app group and deregisters; the app-group kill below is the
+            # fallback for a supervisor that is already gone.
+            kill_pid_group(route.sup_pid, route.sup_proc_start)
         if route.pid:
             # Include the process identity recorded at registration -- the
             # pid may have been reused; do not kill when the identity does

@@ -45,6 +45,18 @@ class Route:
     # are reused by the OS, so down uses it to confirm it is still killing
     # the original process. None = cannot verify
     proc_start: str | None = None
+    # Pid of the detached supervisor process ("devproxy up --daemon"). The
+    # supervisor owns the app's lifecycle: it starts the app, keeps its log
+    # pump running and unregisters the route when the app exits. down /
+    # prune / a later up must stop **it** first -- killing only the app
+    # process group would leave the supervisor behind. None = the route has
+    # no separate supervisor (foreground up, sync worker): the app group is
+    # the thing to signal.
+    sup_pid: int | None = None
+    # Process start time of sup_pid -- the same pid-reuse guard as
+    # proc_start: the supervisor's pid alone cannot prove that the process
+    # is still the one we started.
+    sup_proc_start: str | None = None
     created_at: str = ""
     # Declaration source: the **absolute path** of the project-level config
     # file (devproxy.toml). None = a route created manually with
@@ -71,6 +83,10 @@ class Route:
             d["pid"] = self.pid
         if self.proc_start is not None:
             d["proc_start"] = self.proc_start
+        if self.sup_pid is not None:
+            d["sup_pid"] = self.sup_pid
+        if self.sup_proc_start is not None:
+            d["sup_proc_start"] = self.sup_proc_start
         if self.created_at:
             d["created_at"] = self.created_at
         if self.source is not None:
@@ -90,6 +106,10 @@ class Route:
             command=list(d["command"]) if d.get("command") is not None else None,
             pid=int(d["pid"]) if d.get("pid") is not None else None,
             proc_start=d.get("proc_start"),
+            # An old route table has no sup_pid / sup_proc_start keys: a
+            # route without a supervisor reads as "no supervisor" (None).
+            sup_pid=int(d["sup_pid"]) if d.get("sup_pid") is not None else None,
+            sup_proc_start=d.get("sup_proc_start"),
             created_at=d.get("created_at", ""),
             source=d.get("source"),
             env=dict(d.get("env") or {}),

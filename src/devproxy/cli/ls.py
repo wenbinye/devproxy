@@ -30,6 +30,14 @@ def _pid_cell(route: Route) -> str:
     return str(route.pid)
 
 
+def _mode_cell(route: Route) -> str:
+    """The mode, with a [daemon] badge on routes that have a detached
+    supervisor: "who do I signal?" has a different answer for those."""
+    if route.sup_pid is None:
+        return escape(route.mode)
+    return escape(f"{route.mode} [daemon]")
+
+
 def _list_routes() -> None:
     """List every registered route (scoped to devproxy.toml when one is found)."""
     _, _, store, _ = s.build_context()
@@ -68,7 +76,7 @@ def _list_routes() -> None:
             escape(r.name),
             escape(r.domain),
             str(r.port),
-            escape(r.mode),
+            _mode_cell(r),
             _pid_cell(r),
             "● reachable" if ok else "⛔ unreachable",
         )
