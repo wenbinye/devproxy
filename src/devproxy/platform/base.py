@@ -9,6 +9,7 @@ import plistlib
 from dataclasses import dataclass
 from dataclasses import field
 from pathlib import Path
+from typing import Literal
 from typing import Protocol
 from typing import runtime_checkable
 
@@ -165,7 +166,7 @@ class Action:
 
     description: str
     # run: execute command; write: write path/content; delete: delete path
-    kind: str = "run"  # "run" | "write" | "delete"
+    kind: Literal["run", "write", "delete"] = "run"
     command: list[str] = field(default_factory=list)
     path: Path | None = None
     content: str = ""

@@ -21,8 +21,6 @@ from devproxy.platform.base import Platform
 from devproxy.platform.base import Status
 from devproxy.platform.base import render_resolver_file
 
-# The path constants are defined in `platform/base.py` (single source); import and use them here.
-
 # Machine-wide fallback resolver for resolved. The disclosure text and what is
 # actually written into the config must be the same thing -- writing it twice
 # would drift, and what the user sees would no longer match what takes effect.

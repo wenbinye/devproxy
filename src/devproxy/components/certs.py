@@ -461,7 +461,6 @@ class CertComponent:
         if not profiles:
             return None
         if not self.ca_path.exists():
-            # No CA yet -- nothing to import, hence no hint
             return None
         return f"{FIREFOX_HINT} (CA path: {self.ca_path}; your Firefox profile: {profiles[0]})"
 
@@ -535,7 +534,6 @@ class CertComponent:
         ):
             return None
         if not self.ca_path.exists():
-            # No CA yet -- nothing for the browser to trust, hence no hint
             return None
         if state is OrcaLauncherState.UNRECOGNIZED:
             return ORCA_HINT_MANUAL
@@ -1114,7 +1112,7 @@ class CertComponent:
         if not unconditional:
             stale = self._nss_stale(ca, nss)
             if stale is False:
-                return  # Definitely no stale entry -- idempotent
+                return
             if stale is None:
                 # "Undeterminable" must not be treated as "none": that would
                 # leave the stale root in the DB forever.
@@ -1128,7 +1126,7 @@ class CertComponent:
             has_probe = getattr(self.platform, "nss_has_nickname", None) is not None
             present = self._nss_has_nickname(nss, CA_NAME)
             if present is False:
-                return  # The entry really does not exist -- the target state is reached; idempotent
+                return
             if not has_probe and _nss_missing_output(msg):
                 # The platform offers no probe; only certutil's output is
                 # available

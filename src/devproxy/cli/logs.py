@@ -97,7 +97,7 @@ def _follow_project(names: list[str]) -> None:
     for name in names:
         path = route_log_path(paths, name)
         if path.exists():
-            targets.append((name, path))  # the tag is the app name
+            targets.append((name, path))
         else:
             missing.append(name)
 
@@ -261,7 +261,6 @@ def _print_list(project_names: set[str] | None, project_path: Path | None) -> No
         # terminal soft-wraps on its own, but the stream still holds one line)
         s.console.print(f"    {path}", soft_wrap=True)
 
-    # Also mention routes this project declares that have never run (no log file yet)
     if in_project:
         have = {f.stem for f in files}
         missing = sorted((project_names or set()) - have)
@@ -315,8 +314,8 @@ def logs(
         raise typer.Exit(0)
 
     if service is None:
-        # Bare `devproxy logs`: inside a project follow **every app** in it; outside one,
-        # follow caddy (the old behaviour)
+        # Bare `devproxy logs`: inside a project follow **every app** in it;
+        # outside one, follow caddy
         found = find_project_file()
         if found is not None:
             try:

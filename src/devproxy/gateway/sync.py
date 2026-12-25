@@ -26,6 +26,7 @@ import time
 from dataclasses import dataclass
 from dataclasses import field
 from pathlib import Path
+from typing import Literal
 
 from devproxy.core.config import Config
 from devproxy.core.logs import rotate_at_start
@@ -77,7 +78,7 @@ class SyncOutcome:
     """The final outcome for one route."""
 
     name: str
-    status: str  # created | skipped | conflict | failed | pruned
+    status: Literal["created", "skipped", "conflict", "failed", "pruned", "restarted"]
     detail: str = ""
     domain: str | None = None
     port: int | None = None
@@ -381,7 +382,7 @@ def prune_routes(store: RouteStore, routes: list[Route]) -> list[Route]:
         for name, snapshot in snapshots.items():
             current = table.get(name)
             if current is None:
-                continue  # gone already; nothing to remove
+                continue
             if (current.pid, current.proc_start, current.source) != snapshot:
                 continue  # re-registered while we were confirming: keep it
             table.remove(name)

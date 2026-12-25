@@ -423,7 +423,7 @@ def kill_pid_group(pid: int, proc_start: str | None = None, timeout: float = 5.0
     """
     current = proc_start_time(pid)
     if current is None:
-        return False  # process no longer exists; nothing to do
+        return False  # process gone, or its identity cannot be read -- nothing to signal
     if proc_start is None:
         print(
             f"⚠️  cannot verify the identity of process {pid} "

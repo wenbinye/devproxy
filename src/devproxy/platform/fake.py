@@ -128,7 +128,7 @@ class FakePlatform:
         self.nss_db = _norm(nss_db_dir())
         # auto DNS backend: simulate resolved running by default
         self.resolved_running = True
-        # linger: disabled by default; set to true after enable_linger()
+        # set to true after enable_linger()
         self.linger = False
         # Feature probes for verify(): these "canned answers" can be changed as needed
         self.dns_answer: str | None = "127.0.0.1"
