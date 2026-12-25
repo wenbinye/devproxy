@@ -25,12 +25,9 @@ SIGTERM to the supervisor (from down, prune, or a same-named up) is
 forwarded to the app group, the group is cleaned up, the route is
 deregistered, and only then does the supervisor exit.
 
-Payload transport: the UpRequest travels in the environment variable
-DEVPROXY_UP_PAYLOAD (JSON), not in argv. argv would put the app's command
-line -- which can carry tokens and passwords -- into the world-readable
-/proc/<pid>/cmdline where every user on the machine can read it; a process
-environment is readable only by its owner. The sync background worker
-(cli/_worker.py) uses the same variable for the same reason.
+The UpRequest travels in the environment (see gateway.payload for the codec
+and for why argv would be the wrong place for it); the sync background worker
+(cli/_worker.py) speaks the same protocol.
 """
 
 from __future__ import annotations
@@ -47,6 +44,9 @@ import typer
 from devproxy.core.logs import rotate_at_start
 from devproxy.core.paths import Paths
 from devproxy.gateway.health import probe as probe_health
+from devproxy.gateway.payload import PAYLOAD_ENV
+from devproxy.gateway.payload import dump_payload
+from devproxy.gateway.payload import load_payload
 from devproxy.gateway.routes import Route
 from devproxy.gateway.routes import RouteTableError
 from devproxy.gateway.runner import PreconditionError
@@ -59,10 +59,6 @@ from devproxy.gateway.store import RouteStoreError
 from devproxy.gateway.sync import pythonpath_for_subprocess
 
 SUPERVISOR_MODULE = "devproxy.daemon.supervisor"
-
-# Same transport as the sync background worker (cli/_worker.py); see the
-# module docstring for why the payload goes through the environment.
-PAYLOAD_ENV = "DEVPROXY_UP_PAYLOAD"
 
 # How often the route table is polled while waiting for the supervisor to
 # register the route.
@@ -93,48 +89,6 @@ def supervisor_log_path(paths: Paths, name: str) -> Path:
     return paths.state_dir / "supervisors" / f"{name}.log"
 
 
-def _request_to_payload(req: UpRequest) -> dict:
-    """UpRequest -> JSON dict. Only the serializable fields cross the
-    process boundary; `on_ready` stays behind (it belongs to the CLI)."""
-    return {
-        "name": req.name,
-        "cmd": list(req.cmd),
-        "port": req.port,
-        "ready_timeout": req.ready_timeout,
-        "cwd": str(req.cwd) if req.cwd is not None else None,
-        "source": req.source,
-        "log_path": str(req.log_path) if req.log_path is not None else None,
-        "extra_env": dict(req.extra_env),
-        "health_check": req.health_check,
-    }
-
-
-def _request_from_payload(payload: object) -> UpRequest:
-    """JSON dict -> UpRequest. A malformed payload is a supervisor usage
-    error (exit 2), not a traceback in a log nobody reads."""
-    if not isinstance(payload, dict):
-        raise ValueError("the payload must be a JSON object")
-    name = payload.get("name")
-    cmd = payload.get("cmd")
-    if not isinstance(name, str) or not name:
-        raise ValueError("the payload has no route name")
-    if not isinstance(cmd, list) or not all(isinstance(part, str) for part in cmd) or not cmd:
-        raise ValueError("the payload has no start command")
-    cwd = payload.get("cwd")
-    log_path = payload.get("log_path")
-    return UpRequest(
-        name=name,
-        cmd=list(cmd),
-        port=payload.get("port"),
-        ready_timeout=payload.get("ready_timeout"),
-        cwd=Path(cwd) if cwd else None,
-        source=payload.get("source"),
-        log_path=Path(log_path) if log_path else None,
-        extra_env={str(k): str(v) for k, v in (payload.get("extra_env") or {}).items()},
-        health_check=payload.get("health_check"),
-    )
-
-
 def spawn_supervisor(req: UpRequest, sup_log: Path) -> subprocess.Popen:
     """Start the detached supervisor for this request. Returns its process.
 
@@ -143,9 +97,8 @@ def spawn_supervisor(req: UpRequest, sup_log: Path) -> subprocess.Popen:
     returns. Its stdio goes into sup_log -- the app's output is piped into
     the route log by the supervisor itself.
     """
-    payload = _request_to_payload(req)
     env = dict(os.environ)
-    env[PAYLOAD_ENV] = json.dumps(payload)
+    env[PAYLOAD_ENV] = dump_payload(req)
     # Same reason as the sync worker: when running straight from the source
     # tree the fresh interpreter must find the package.
     env["PYTHONPATH"] = pythonpath_for_subprocess()
@@ -241,10 +194,7 @@ def wait_supervisor_ready(
 def main() -> int:
     """Run one supervised up and stay with the app. Process entry point."""
     try:
-        raw = os.environ.get(PAYLOAD_ENV)
-        if not raw:
-            raise ValueError(f"missing environment variable {PAYLOAD_ENV}")
-        req = _request_from_payload(json.loads(raw))
+        req = load_payload()
     except (ValueError, json.JSONDecodeError) as e:
         print(f"devproxy: {e}", file=sys.stderr)
         return 2

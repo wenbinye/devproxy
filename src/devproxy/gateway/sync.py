@@ -18,7 +18,6 @@ sync).
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
@@ -33,6 +32,8 @@ from devproxy.core.logs import rotate_at_start
 from devproxy.core.paths import Paths
 from devproxy.gateway.names import domain_for
 from devproxy.gateway.names import port_env_name
+from devproxy.gateway.payload import PAYLOAD_ENV
+from devproxy.gateway.payload import dump_payload
 from devproxy.gateway.project import MODE_EXPOSE
 from devproxy.gateway.project import MODE_UP
 from devproxy.gateway.project import ProjectFile
@@ -41,6 +42,7 @@ from devproxy.gateway.project import referenced_port_vars
 from devproxy.gateway.routes import Route
 from devproxy.gateway.routes import RouteTableError
 from devproxy.gateway.runner import UpError
+from devproxy.gateway.runner import UpRequest
 from devproxy.gateway.runner import alloc_port
 from devproxy.gateway.runner import kill_pid_group
 from devproxy.gateway.runner import reachable
@@ -54,7 +56,6 @@ from devproxy.gateway.store import RouteStoreError
 # only by module path string -- no import, so the gateway layer does not end
 # up depending on the CLI layer.
 WORKER_MODULE = "devproxy.cli._worker"
-PAYLOAD_ENV = "DEVPROXY_UP_PAYLOAD"
 
 # The worker goes through "start -> ready" before registering the route, and
 # sync leaves some extra margin after that; the real timeout is enforced by
@@ -536,24 +537,21 @@ def _spawn_worker(
     after sync itself exits; the working directory is **the directory
     containing the project file** (not the user's current directory).
     """
-    payload = {
-        "name": declared.name,
-        "command": list(declared.command or []),
-        "port": port,
-        "ready_timeout": declared.ready_timeout,
-        "cwd": str(project.project_dir),
-        "source": str(project.path),
-        "log_path": str(log_path),
+    request = UpRequest(
+        name=declared.name,
+        cmd=list(declared.command or []),
+        port=port,
+        ready_timeout=declared.ready_timeout,
+        cwd=project.project_dir,
+        source=str(project.path),
+        log_path=log_path,
         # Sibling ports (DEVPROXY_<NAME>_PORT) -- the app's own port is
         # already in the payload as "port".
-        "extra_env": extra_env,
-    }
-    # Only added when declared: a JSON null would blur "not declared" and
-    # "declared" apart for the worker.
-    if declared.health_check:
-        payload["health_check"] = declared.health_check
+        extra_env=extra_env,
+        health_check=declared.health_check,
+    )
     env = dict(os.environ)
-    env[PAYLOAD_ENV] = json.dumps(payload)
+    env[PAYLOAD_ENV] = dump_payload(request)
     env["PYTHONPATH"] = pythonpath_for_subprocess()
     log_path.parent.mkdir(parents=True, exist_ok=True)
     # Move the previous run's log to .1: repeated restarts do not pile logs
