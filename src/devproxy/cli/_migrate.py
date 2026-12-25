@@ -128,7 +128,7 @@ def _restart_caddy_after_rollback(platform, restored_count: int) -> None:
             "devproxy setup --rollback <backup dir> as a normal user, or restart caddy manually."
         )
         raise typer.Exit(EXIT_SUDO) from e
-    except Exception as e:  # noqa: BLE001 -- a failed restart must be reported, never swallowed
+    except Exception as e:  # a failed restart must be reported, never swallowed
         s.err_console.print(
             f"devproxy: restored {restored_count} file(s), but restarting caddy failed: "
             f"{escape(str(e))}"

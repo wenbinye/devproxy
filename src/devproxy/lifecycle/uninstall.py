@@ -39,9 +39,6 @@ from devproxy.platform.base import file_fingerprints
 from devproxy.platform.base import nss_db_dir
 from devproxy.platform.base import pem_fingerprints
 
-# Kept consistent with CertComponent.ca_path: Caddy's default CA location.
-CA_RELATIVE_PATH = Path("pki") / "authorities" / "local" / "root.crt"
-
 # Naming of dnsmasq config backups: dnsmasq.conf.<UTC timestamp>[.<sequence>].bak
 _DNSMASQ_BACKUP_RE = re.compile(r"^dnsmasq\.conf\.(\d{8}T\d{6}Z)(?:\.(\d+))?\.bak$")
 
@@ -105,10 +102,6 @@ class UninstallPlan:
     # structured field rather than substring matching in notes: it breaks as
     # soon as the wording changes.
     ca_kept: bool = False
-
-    @property
-    def needs_sudo(self) -> list[Action]:
-        return [a for a in self.actions if a.privileged]
 
     @property
     def is_noop(self) -> bool:
@@ -189,7 +182,9 @@ def _plan_services(plan: UninstallPlan, platform: Platform, *, probe: bool) -> N
         if probe:
             try:
                 active = platform.service_active(name)
-            except Exception:  # noqa: BLE001 -- probe failure is treated as "not running"; the unit can still be cleaned up
+            except (
+                Exception
+            ):  # probe failure is treated as "not running"; the unit can still be cleaned up
                 active = False
         if installed or active:
             plan.actions.append(
@@ -328,8 +323,10 @@ def _plan_nss_ca(plan: UninstallPlan, platform: Platform, ca: Path, *, probe: bo
     entries: list[tuple[str, str]] | None = None
     if probe:
         try:
-            entries = platform.nss_entries(ca, plan.targets.nss_dir)  # type: ignore[attr-defined]
-        except Exception:  # noqa: BLE001 -- if it cannot be determined, fall back to "attempt cleanup"; apply rechecks
+            entries = platform.nss_entries(ca, plan.targets.nss_dir)
+        except (
+            Exception
+        ):  # if it cannot be determined, fall back to "attempt cleanup"; apply rechecks
             entries = None
     if probe and entries == []:
         return
@@ -425,6 +422,18 @@ def _refuse_dangerous_purge_target(label: str, path: Path) -> None:
             f"refusing to purge {label} {expanded!s}: it is a relative path "
             "(write an absolute path for storage / caddy_bin in config.toml); "
             "nothing was deleted"
+        )
+    # macOS maps root-level paths (/home, /tmp, /var ...) through firmlinks
+    # and autofs to deep real locations (/System/Volumes/Data/home): the
+    # "too shallow" judgment must look at the path the user wrote, *before*
+    # resolve() -- otherwise the classic "/home" typo sails past the guard on
+    # macOS and purge would recurse into it. "/" itself is left to the more
+    # specific root check below.
+    if expanded != Path(expanded.anchor) and len(expanded.parts) < 3:
+        raise RuntimeError(
+            f"refusing to purge {label} {expanded!s}: the path is too shallow "
+            "to be a tool-owned directory; "
+            "check storage / caddy_bin in config.toml (nothing was deleted)"
         )
     resolved = expanded.resolve()
     home = Path.home().resolve()
@@ -537,15 +546,15 @@ def apply_plan(plan: UninstallPlan) -> list[StepResult]:
     results: list[StepResult] = []
     for action in plan.actions:
         try:
-            detail = _apply_one(platform, plan, action)
-        except Exception as e:  # noqa: BLE001 -- one failed step continues cleaning up the rest
+            detail = _apply_one(platform, action)
+        except Exception as e:  # one failed step continues cleaning up the rest
             results.append(StepResult(action.description, False, str(e)))
         else:
             results.append(StepResult(action.description, True, detail))
     return results
 
 
-def _apply_one(platform: Platform, plan: UninstallPlan, action: Action) -> str:
+def _apply_one(platform: Platform, action: Action) -> str:
     if action.kind == "delete":
         return _delete_path(platform, action.path, action.privileged)
     if action.kind == "write":
@@ -681,7 +690,7 @@ def _remove_linux_system_ca(platform: Platform, ca: Path, dest: Path) -> str:
     if text is None:
         try:
             text = platform.privilege_read(dest)
-        except Exception:  # noqa: BLE001 -- unreadable is treated as nonexistent
+        except Exception:  # unreadable is treated as nonexistent
             text = None
     if text is None:
         return f"{dest} does not exist or is unreadable; skipped (no CA file installed by the tool was found)"
@@ -729,7 +738,7 @@ def _probe_ca_trusted(platform: Platform, ca: Path) -> bool | None:
     """Return None when the trust decision fails (cannot determine); never falsely report "not trusted"."""
     try:
         return bool(platform.ca_trusted(ca))
-    except Exception:  # noqa: BLE001 -- probe failure must not take down the uninstall plan
+    except Exception:  # probe failure must not take down the uninstall plan
         return None
 
 

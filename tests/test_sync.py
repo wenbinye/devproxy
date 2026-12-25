@@ -524,6 +524,7 @@ def test_sync_spawns_real_worker_and_reports_its_failure(ctx, env, project_dir):
 
 def test_worker_passes_cwd_and_source_to_up_request(monkeypatch, tmp_path):
     from devproxy.cli import _worker
+    from devproxy.gateway import payload as payload_module
 
     captured = {}
 
@@ -544,11 +545,11 @@ def test_worker_passes_cwd_and_source_to_up_request(monkeypatch, tmp_path):
     project_dir.mkdir()
     source = str(project_dir / "devproxy.toml")
     monkeypatch.setenv(
-        _worker.PAYLOAD_ENV,
+        payload_module.PAYLOAD_ENV,
         json.dumps(
             {
                 "name": "web",
-                "command": ["npm", "run", "dev"],
+                "cmd": ["npm", "run", "dev"],
                 "cwd": str(project_dir),
                 "source": source,
             }
@@ -563,6 +564,7 @@ def test_worker_passes_cwd_and_source_to_up_request(monkeypatch, tmp_path):
 def test_worker_passes_extra_env_to_up_request(monkeypatch, tmp_path):
     """Sibling ports travel through the worker payload into UpRequest."""
     from devproxy.cli import _worker
+    from devproxy.gateway import payload as payload_module
 
     captured = {}
 
@@ -580,11 +582,11 @@ def test_worker_passes_extra_env_to_up_request(monkeypatch, tmp_path):
     paths.caddyfile.write_text("# test Caddyfile\n", encoding="utf-8")
     monkeypatch.setattr(_worker, "build_context", lambda: (paths, None, None, None))
     monkeypatch.setenv(
-        _worker.PAYLOAD_ENV,
+        payload_module.PAYLOAD_ENV,
         json.dumps(
             {
                 "name": "web",
-                "command": ["npm", "run", "dev"],
+                "cmd": ["npm", "run", "dev"],
                 "extra_env": {"DEVPROXY_API_PORT": "41001"},
             }
         ),
@@ -597,6 +599,7 @@ def test_worker_passes_health_check_to_up_request(monkeypatch, tmp_path):
     """The payload's health_check must end up in the UpRequest -- the worker's
     readiness wait is what enforces it."""
     from devproxy.cli import _worker
+    from devproxy.gateway import payload as payload_module
 
     captured = {}
 
@@ -614,11 +617,11 @@ def test_worker_passes_health_check_to_up_request(monkeypatch, tmp_path):
     paths.caddyfile.write_text("# test Caddyfile\n", encoding="utf-8")
     monkeypatch.setattr(_worker, "build_context", lambda: (paths, None, None, None))
     monkeypatch.setenv(
-        _worker.PAYLOAD_ENV,
+        payload_module.PAYLOAD_ENV,
         json.dumps(
             {
                 "name": "web",
-                "command": ["npm", "run", "dev"],
+                "cmd": ["npm", "run", "dev"],
                 "health_check": "/api/v1/health",
             }
         ),
@@ -630,6 +633,7 @@ def test_worker_passes_health_check_to_up_request(monkeypatch, tmp_path):
 def test_worker_runs_app_in_project_dir(monkeypatch, tmp_path):
     """The child process's working directory must be **the directory containing the project file**, not the user's current directory."""
     from devproxy.cli import _worker
+    from devproxy.gateway import payload as payload_module
 
     project_dir = tmp_path / "project"
     project_dir.mkdir()
@@ -666,11 +670,11 @@ def test_worker_runs_app_in_project_dir(monkeypatch, tmp_path):
     monkeypatch.setenv("MARKER", str(marker))
     source = str(project_dir / "devproxy.toml")
     monkeypatch.setenv(
-        _worker.PAYLOAD_ENV,
+        payload_module.PAYLOAD_ENV,
         json.dumps(
             {
                 "name": "web",
-                "command": [sys.executable, "-c", code],
+                "cmd": [sys.executable, "-c", code],
                 "cwd": str(project_dir),
                 "source": source,
             }

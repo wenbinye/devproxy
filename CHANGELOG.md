@@ -12,6 +12,18 @@ User-visible changes to devproxy. The format follows
 
 ### Added
 
+- **`devproxy up <name> --daemon -- CMD...`** starts the app under a detached
+  supervisor and returns as soon as the route is registered and the port answers.
+  The supervisor is devproxy's own code re-invoked in a fresh interpreter, so the
+  foreground experience moves with it: the log pump that rotates the app's output
+  (`devproxy logs <name>` keeps working, now pointing at the daemon's route log),
+  the heartbeat that re-registers a lost route, and the signal forwarding that tears
+  the app's process group down. The supervisor's own messages go to
+  `<state_dir>/supervisors/<name>.log`; `down`, `prune` and a same-named `up` stop
+  the supervisor first and let it take the app down with it. The route table gains
+  `supervisor_pid`/`supervisor_process_start` (route tables written with the
+  earlier key names still load). Project mode (`devproxy up` without a name)
+  rejects `--daemon`; foreground `up` is unchanged.
 - **`devproxy trust --orca`** patches the Orca desktop launcher so its embedded
   Electron browser trusts the devproxy CA. Electron verifies certificates against
   Chromium's built-in public root store and reads neither the system trust store nor the

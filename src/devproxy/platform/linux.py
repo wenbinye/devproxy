@@ -697,7 +697,7 @@ class LinuxPlatform:
         return _run(["sudo", "loginctl", "enable-linger", user], timeout=None)
 
     def linger_status(self) -> bool | None:
-        """Three-state linger (**not a protocol method**; components probe it via getattr).
+        """Three-state linger (**not a protocol method**).
 
         - `True`: enabled, or not applicable on this machine at all (no systemd / no loginctl);
         - `False`: definitely not enabled;

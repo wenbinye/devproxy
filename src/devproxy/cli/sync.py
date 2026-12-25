@@ -103,6 +103,16 @@ def run_project_sync(*, file: Path | None = None, prune: bool = False, yes: bool
         s.console.print(line)
         if outcome.log_path is not None and outcome.status in ("created", "restarted"):
             s.console.print(f"   Log: {escape(str(outcome.log_path))}")
+        if outcome.status == "failed":
+            # A failed start must say where the app's output is and what it
+            # said -- the exit code alone ("child exited first (code=98)")
+            # says nothing about the cause.
+            if outcome.log_path is not None:
+                s.console.print(f"   route log: {escape(str(outcome.log_path))}")
+            if outcome.log_tail:
+                s.console.print("   last output:")
+                for line in outcome.log_tail:
+                    s.console.print(f"     {escape(line)}")
         if outcome.hint:
             s.console.print(f"   Fix: {escape(outcome.hint)}")
         if outcome.status == "created":

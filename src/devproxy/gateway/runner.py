@@ -32,7 +32,6 @@ from typing import Any
 from devproxy.core.config import Config
 from devproxy.core.logs import RotatingLogWriter
 from devproxy.gateway.caddy import CaddyAdmin
-from devproxy.gateway.caddy import CaddyError
 from devproxy.gateway.health import health_url
 from devproxy.gateway.health import probe as probe_health
 from devproxy.gateway.names import domain_for
@@ -109,6 +108,79 @@ class UpRequest:
     # with a 2xx -- "the port accepts connections" is not enough. None =
     # the TCP check alone (the default, and the old behavior).
     health_check: str | None = None
+    # Pid of the process that supervises this up (the daemon supervisor
+    # declares itself before running). Copied into the route table so
+    # down / prune / a later up can stop the **supervisor** -- which owns
+    # the app's lifecycle (child group, log pump, deregistration) -- instead
+    # of only the app group. None = the caller supervises in-process
+    # (foreground up, sync worker): there is no separate process to signal.
+    supervisor_pid: int | None = None
+    # Process start time of supervisor_pid, captured when the supervisor declares
+    # itself; recorded for the same pid-reuse guard as Route.proc_start.
+    supervisor_process_start: str | None = None
+
+
+# How many lines of the app's own output a failure message quotes.
+_APP_LOG_TAIL_LINES = 10
+
+# How much of the log file is read to get those lines (a route log can grow
+# to megabytes; the tail is all the user needs).
+_APP_LOG_TAIL_BYTES = 8192
+
+
+def _app_log_context(req: UpRequest) -> tuple[Path, list[str]] | None:
+    """The app's log file and its last lines; None when the output was not
+    captured into a file.
+
+    The exit code alone says nothing about *why* the app failed -- "Address
+    already in use" lives in the app's own output. In the background modes
+    that output is captured into the route log, so the failure message has
+    to quote it: otherwise the user is left with "child exited first
+    (code=98)" and no way to find the reason.
+
+    In the foreground single-route mode the output goes to the terminal
+    (the user is looking right at it), so there is nothing to quote.
+    """
+    if req.log_path is None:
+        return None
+    try:
+        with req.log_path.open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            size = handle.tell()
+            handle.seek(max(0, size - _APP_LOG_TAIL_BYTES))
+            data = handle.read()
+    except OSError:
+        return req.log_path, []
+    lines = data.decode("utf-8", errors="replace").splitlines()
+    return req.log_path, [line.rstrip() for line in lines if line.strip()][-_APP_LOG_TAIL_LINES:]
+
+
+def _app_log_suffix(req: UpRequest) -> str:
+    """The block a failure message gets about the app's output. Empty when
+    the output was not captured into a file.
+
+    How much is quoted depends on where this message will land:
+
+    - No supervisor (the sync worker): the message is written to the route
+      log -- the very file the app's output is in -- and the sync summary
+      quotes that file's tail. Quoting the output here too would show every
+      line twice, so a pointer to the file is enough.
+    - Daemon supervisor: the message goes to the *supervisor* log, a
+      different file. The quote of the app's output there is the only place
+      the reader sees the real reason, so it is quoted in full.
+    """
+    if req.log_path is None:
+        return ""
+    if req.supervisor_pid is None:
+        return f"\n   app log: {req.log_path}"
+    context = _app_log_context(req)
+    if context is None:
+        return ""
+    path, lines = context
+    block = f"\n   app log: {path}\n   last output:"
+    for line in lines:
+        block += f"\n     {line}"
+    return block
 
 
 def _start_log_pump(stream, path: Path) -> None:
@@ -414,7 +486,7 @@ def kill_pid_group(pid: int, proc_start: str | None = None, timeout: float = 5.0
     """
     current = proc_start_time(pid)
     if current is None:
-        return False  # process no longer exists; nothing to do
+        return False  # process gone, or its identity cannot be read -- nothing to signal
     if proc_start is None:
         print(
             f"⚠️  cannot verify the identity of process {pid} "
@@ -557,7 +629,7 @@ class UpRunner:
         watcher: threading.Thread | None = None
         try:
             proc = self._spawn(req, port, child)
-            self._wait_ready(proc, port, self._timeout(req), health_check=req.health_check)
+            self._wait_ready(req, proc, port, self._timeout(req), health_check=req.health_check)
 
             route = self._make_route(req, port, child)
             # Set the flag before registering: a signal may arrive inside
@@ -628,6 +700,13 @@ class UpRunner:
         if not removed:
             return
         old = removed[0]
+        if old.supervisor_pid:
+            # Daemon route: the supervisor owns the app's lifecycle -- its own
+            # signal handler stops the app group and deregisters the route.
+            # Stopping the supervisor first is the graceful path; when it is
+            # already gone (kill -9 orphan) this is a no-op and the app-group
+            # kill below does the work.
+            kill_pid_group(old.supervisor_pid, old.supervisor_process_start)
         if old.pid:
             kill_pid_group(old.pid, old.proc_start)
 
@@ -678,6 +757,7 @@ class UpRunner:
 
     def _wait_ready(
         self,
+        req: UpRequest,
         proc: subprocess.Popen,
         port: int,
         timeout: int,
@@ -698,20 +778,25 @@ class UpRunner:
             status = _leader_status(proc)
             if status is not None:
                 if status == _EXIT_CODE_PENDING:
-                    raise UpError("child exited before it became ready; not registered")
-                raise UpError(f"child exited first (code={status}); not registered")
+                    raise UpError(
+                        "child exited before it became ready; not registered" + _app_log_suffix(req)
+                    )
+                raise UpError(
+                    f"child exited first (code={status}); not registered" + _app_log_suffix(req)
+                )
             if reachable(port, timeout=1):
                 if health_check is not None:
-                    self._wait_health(proc, health_check, port, deadline)
+                    self._wait_health(req, proc, health_check, port, deadline)
                 return
             time.sleep(0.3)
         raise UpError(
             f"ready timeout ({timeout}s) -- the app may not be using $PORT; "
-            "specify one explicitly with --port"
+            "specify one explicitly with --port" + _app_log_suffix(req)
         )
 
     def _wait_health(
         self,
+        req: UpRequest,
         proc: subprocess.Popen,
         health_check: str,
         port: int,
@@ -729,15 +814,20 @@ class UpRunner:
             status = _leader_status(proc)
             if status is not None:
                 if status == _EXIT_CODE_PENDING:
-                    raise UpError("child exited before the health check passed; not registered")
-                raise UpError(f"child exited first (code={status}); not registered")
+                    raise UpError(
+                        "child exited before the health check passed; not registered"
+                        + _app_log_suffix(req)
+                    )
+                raise UpError(
+                    f"child exited first (code={status}); not registered" + _app_log_suffix(req)
+                )
             ok, last = probe_health(health_check, port)
             if ok:
                 return
             if time.monotonic() >= deadline:
                 raise UpError(
                     "health check did not pass within the ready timeout: "
-                    f"{health_url(health_check, port)} ({last})"
+                    f"{health_url(health_check, port)} ({last})" + _app_log_suffix(req)
                 )
             time.sleep(0.5)
 
@@ -754,6 +844,8 @@ class UpRunner:
             command=list(req.cmd),
             pid=proc.pid,
             proc_start=child.start,
+            supervisor_pid=req.supervisor_pid,
+            supervisor_process_start=req.supervisor_process_start,
             created_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             source=req.source,
             # What the app was actually started with -- the sibling ports it
@@ -845,7 +937,7 @@ class UpRunner:
                     self.store.mutate(apply)
                 except _RouteGone:
                     return  # route no longer exists; end the thread
-            except (RouteStoreError, RouteTableError, CaddyError, OSError) as e:
+            except (RouteStoreError, RouteTableError, OSError) as e:
                 message = f"{type(e).__name__}: {e}"
                 if message != last_error:
                     print(
@@ -854,7 +946,7 @@ class UpRunner:
                         file=sys.stderr,
                     )
                     last_error = message
-            except Exception as e:  # noqa: BLE001 - an unknown exception must not kill the daemon thread silently
+            except Exception as e:  # an unknown exception must not kill the daemon thread silently
                 print(
                     f"⚠️  devproxy: heartbeat for route {route.name} hit an "
                     f"unexpected exception; stopping: {e}",

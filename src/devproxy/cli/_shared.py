@@ -25,7 +25,6 @@ from __future__ import annotations
 # ruff: noqa: F401
 import typer  # tests patch `_shared.typer.confirm`
 
-from devproxy.cli._context import StorageArchiveError
 from devproxy.cli._context import _components
 from devproxy.cli._context import _dns_backend
 from devproxy.cli._context import _platform
@@ -35,12 +34,9 @@ from devproxy.cli._context import build_context
 from devproxy.cli._context import ensure_backend_supported
 from devproxy.cli._context import ephemeral_environment
 from devproxy.cli._context import track_elevation_errors
-from devproxy.cli._render import TRUST_HINT_ROUTE
 from devproxy.cli._render import UP_EXAMPLE
-from devproxy.cli._render import _global_scope_notes
 from devproxy.cli._render import _print_notes
 from devproxy.cli._render import _print_trust_hint_if_needed
-from devproxy.cli._render import _status_cell
 from devproxy.cli._render import component_note
 from devproxy.cli._render import fail_for_apply_errors
 from devproxy.cli._render import firefox_notes
@@ -66,22 +62,19 @@ from devproxy.cli._typer import DevProxyGroup
 # Component / gateway / lifecycle seams: command modules look these up as
 # `s.<name>` at call time. These imports only load classes and functions; they
 # never construct a platform or touch the real system.
-from devproxy.components.caddy import CaddyComponent  # noqa: F401
-from devproxy.components.certs import CertComponent  # noqa: F401
-from devproxy.components.dns import DnsComponent  # noqa: F401
-from devproxy.components.dnsmasq import DNSMASQ_CONF  # noqa: F401
-from devproxy.components.dnsmasq import DnsmasqComponent  # noqa: F401
-from devproxy.gateway.caddy import CaddyConfig  # noqa: F401
-from devproxy.gateway.project import find_project_file  # noqa: F401
-from devproxy.gateway.runner import UpRunner  # noqa: F401
-from devproxy.gateway.runner import kill_pid_group  # noqa: F401
-from devproxy.gateway.sync import build_sync_plan  # noqa: F401
-from devproxy.gateway.sync import execute_sync_plan  # noqa: F401
-from devproxy.lifecycle.migrate import default_dns_route  # noqa: F401
-from devproxy.lifecycle.setup import apply_plan  # noqa: F401
-from devproxy.lifecycle.setup import build_plan  # noqa: F401
-from devproxy.lifecycle.uninstall import StepResult  # noqa: F401
-from devproxy.lifecycle.uninstall import UninstallPlan  # noqa: F401
-from devproxy.lifecycle.uninstall import UninstallTargets  # noqa: F401
-from devproxy.lifecycle.uninstall import apply_plan as apply_uninstall_plan  # noqa: F401
-from devproxy.lifecycle.uninstall import build_plan as build_uninstall_plan  # noqa: F401
+from devproxy.components.caddy import CaddyComponent
+from devproxy.components.certs import CertComponent
+from devproxy.components.dns import DnsComponent
+from devproxy.components.dnsmasq import DNSMASQ_CONF
+from devproxy.components.dnsmasq import DnsmasqComponent
+from devproxy.gateway.caddy import CaddyConfig
+from devproxy.gateway.project import find_project_file
+from devproxy.gateway.runner import UpRunner
+from devproxy.gateway.runner import kill_pid_group
+from devproxy.gateway.sync import build_sync_plan
+from devproxy.gateway.sync import execute_sync_plan
+from devproxy.lifecycle.migrate import default_dns_route
+from devproxy.lifecycle.setup import apply_plan
+from devproxy.lifecycle.setup import build_plan
+from devproxy.lifecycle.uninstall import apply_plan as apply_uninstall_plan
+from devproxy.lifecycle.uninstall import build_plan as build_uninstall_plan

@@ -30,7 +30,7 @@ devproxy up api -- npm run dev
 |---|---|
 | **One command for the whole stack** | `devproxy setup` installs Caddy + dnsmasq, points `*.test` at your machine, trusts the CA in the system store and enables autostart. No config files to write. |
 | **A domain per app, not a port** | `https://api.test` instead of `https://localhost:3000` — shareable with the team, and the browser stops warning about the certificate. |
-| **The route table is a file** | `routes.json` — routes survive a Caddy restart, with no resident daemon to babysit. |
+| **The route table is a file** | `routes.json` — routes survive a Caddy restart, and the route table itself needs no resident process. |
 | **Shareable with the team** | Commit a `devproxy.toml` and everyone runs the same domains. |
 
 ---
@@ -175,6 +175,11 @@ devproxy up codeup -- sh -c 'npx vite --port $PORT --host 127.0.0.1'
 # Give an already-running service a domain (without starting it)
 devproxy expose console --port 3000
 
+# Start a service that outlives the terminal: up returns once the route is
+# ready and the app keeps running under a detached supervisor (stop with
+# `devproxy down api`; output via `devproxy logs api`)
+devproxy up api --daemon -- npm run dev
+
 devproxy ls                 # route list (with reachability)
 devproxy down codeup        # unregister the route (its child process goes too)
 devproxy logs caddy         # follow logs (Ctrl-C exits; the command never ends on its own)
@@ -182,6 +187,14 @@ devproxy logs caddy         # follow logs (Ctrl-C exits; the command never ends 
 # When the project has a devproxy.toml (committed, shared by the team):
 devproxy up               # reconcile the routes with the declarations
 ```
+
+### `--daemon`: services that outlive the terminal
+
+Plain `devproxy up` stays in the foreground and Ctrl-C stops the app. With
+`--daemon`, `up` dispatches a detached supervisor and returns as soon as the
+route answers: the app keeps running after the terminal is gone, its output
+lands in `devproxy logs <name>`, and stopping it is `devproxy down <name>`.
+Ctrl-C while `up --daemon` is still waiting cancels the start.
 
 ### The CA root certificate only exists after the first route is registered
 
@@ -227,7 +240,7 @@ what curl and Chrome read. Two browsers ignore both:
 | `devproxy setup` | Deploy the local dev environment (idempotent) |
 | `devproxy setup --rollback <backup dir>` | Roll back from a backup directory (see "Migration and rollback") |
 | `devproxy doctor` | Check every precondition (static: files present, services running, certificate installed, unit pointing at this tool); missing pieces come with a fix |
-| `devproxy up <name> [--port N] [--ready-timeout S] -- CMD...` | Allocate a port, start the command, register `https://<name>.test` |
+| `devproxy up <name> [--port N] [--ready-timeout S] [--daemon] -- CMD...` | Allocate a port, start the command, register `https://<name>.test`; with `--daemon` the app runs under a detached supervisor and `up` returns once the route is ready |
 | `devproxy expose <name> --port N` | Give an already-running service a domain; returns immediately, the route persists (an unresponsive upstream only warns, the route is still registered) |
 | `devproxy down <name>` | Unregister a route; if its child process is still alive it is stopped too |
 | `devproxy ls` / `devproxy ps` | List every registered route (with reachability), sorted by app name |

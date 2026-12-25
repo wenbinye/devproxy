@@ -25,8 +25,6 @@ from devproxy.gateway.caddy import CaddyConfig
 from devproxy.gateway.store import RouteStore
 from devproxy.lifecycle.migrate import load_legacy_storage
 
-EPHEMERAL_ENV_VARS = ("DEVPROXY_CONFIG_DIR", "DEVPROXY_STATE_DIR", "DEVPROXY_DATA_DIR")
-
 
 def ephemeral_environment(config: Config | None = None) -> bool:
     """True when the DEVPROXY_*_DIR env vars redirect the storage **away from the
@@ -49,8 +47,6 @@ def ephemeral_environment(config: Config | None = None) -> bool:
     location is not a redirection and does not trip this check.
     """
     import tempfile
-
-    from devproxy.core.paths import default_paths
 
     # The comparison needs the machine's hard defaults: default_paths() itself reads
     # these env vars, so comparing a redirect against it would always come out equal.
@@ -140,9 +136,6 @@ def build_context(
         fail(str(e), EXIT_PRECONDITION)
     for warning in warnings:
         err_console.print(warning)
-    # The migration kept the legacy Caddyfile's storage (the CA still lives there) --
-    # do not switch back: Caddy would regenerate its CA and every browser trust entry
-    # and certificate would become void.
     caddy = CaddyConfig(
         caddy_bin=config.caddy_bin_path,
         caddyfile=paths.caddyfile,

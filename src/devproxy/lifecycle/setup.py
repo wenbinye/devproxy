@@ -44,7 +44,7 @@ def check_component(component: Component) -> tuple[ComponentReport, bool]:
     name = getattr(component, "name", "?")
     try:
         status = component.check()
-    except Exception as e:  # noqa: BLE001 -- one component failing must not block the others
+    except Exception as e:  # one component failing must not block the others
         return (
             ComponentReport(
                 name=name,
@@ -72,7 +72,7 @@ def build_plan(components: list[Component]) -> SetupPlan:
             continue
         try:
             actions = c.plan()
-        except Exception as e:  # noqa: BLE001 -- same as above
+        except Exception as e:  # same as above
             actions = []
             report.status = Status(
                 ok=False, detail=f"failed to compute changes: {e}", hint="see the error above"
@@ -89,7 +89,7 @@ def _verify(component: Component, fallback: Status) -> Status:
         return verify()
     try:
         return component.check()
-    except Exception:  # noqa: BLE001 -- verification failure must not interrupt setup
+    except Exception:  # verification failure must not interrupt setup
         return fallback
 
 
@@ -114,7 +114,7 @@ def apply_plan(plan: SetupPlan) -> list[tuple[str, Status]]:
                 results.append((report.name, report.status))
                 continue
             results.append((report.name, _verify(component, report.status)))
-        except Exception as e:  # noqa: BLE001 -- component failure must not interrupt setup
+        except Exception as e:  # component failure must not interrupt setup
             results.append(
                 (report.name, Status(ok=False, detail=str(e), hint="see the error above"))
             )

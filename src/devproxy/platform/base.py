@@ -9,6 +9,7 @@ import plistlib
 from dataclasses import dataclass
 from dataclasses import field
 from pathlib import Path
+from typing import Literal
 from typing import Protocol
 from typing import runtime_checkable
 
@@ -24,14 +25,6 @@ SYSTEM_TRUST_DIR = Path("/etc/ssl/certs")
 # /etc/ssl/certs) fail on it with "permission denied". Recognized by name so
 # it can be cleaned up; see CertComponent's remove-legacy-system-ca action.
 LEGACY_SYSTEM_CA = Path("/usr/local/share/ca-certificates/caddy-local.crt")
-
-# **Template** for the default NSS database location: `~` is left unexpanded
-# (pathlib does not understand the tilde). New code should use `nss_db_dir()`;
-# `NSS_DIR` is kept only for compatibility with existing imports, and any
-# consumer must call expanduser() itself, or it will look up
-# "~/.pki/nssdb under the current directory".
-NSS_DIR_TEMPLATE = "~/.pki/nssdb"
-NSS_DIR = Path(NSS_DIR_TEMPLATE)
 
 
 def nss_db_dir(home: Path | None = None) -> Path:
@@ -143,7 +136,7 @@ def unit_exec_argv(text: str) -> list[str] | None:
     """
     try:
         data = plistlib.loads(text.encode("utf-8"))
-    except Exception:  # noqa: BLE001 — not a plist, treat it as a systemd unit
+    except Exception:  # not a plist, treat it as a systemd unit
         data = None
     if isinstance(data, dict):
         argv = data.get("ProgramArguments")
@@ -165,7 +158,7 @@ class Action:
 
     description: str
     # run: execute command; write: write path/content; delete: delete path
-    kind: str = "run"  # "run" | "write" | "delete"
+    kind: Literal["run", "write", "delete"] = "run"
     command: list[str] = field(default_factory=list)
     path: Path | None = None
     content: str = ""

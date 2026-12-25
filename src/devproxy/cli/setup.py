@@ -132,7 +132,6 @@ def _confirm_or_exit(plan, yes: bool) -> None:
             )
             raise typer.Exit(EXIT_SUDO)
 
-    # Final confirmation in interactive mode; --yes or a non-interactive environment skips it.
     if not yes and s._interactive():
         prompt = (
             f"The {len(plan.needs_sudo)} step(s) above need sudo. Continue?"

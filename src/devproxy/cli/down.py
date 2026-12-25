@@ -48,6 +48,13 @@ def down(
         store.mutate(_remove)
     except (RouteStoreError, RouteTableError) as e:
         s.fail(str(e))
+    if route.supervisor_pid:
+        # Daemon route: the supervisor owns the app's lifecycle -- it stops
+        # the app group and deregisters the route. Signal the supervisor
+        # first (it forwards the signal to the app group); the app-group
+        # kill below is the fallback for a supervisor that is already gone
+        # (a kill -9 orphan).
+        s.kill_pid_group(route.supervisor_pid, route.supervisor_process_start)
     if route.pid:
         # Pass the process identity recorded at registration time -- the pid may have
         # been reused by now, in which case the identity will not match and nothing is killed

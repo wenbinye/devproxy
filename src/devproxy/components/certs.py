@@ -23,13 +23,13 @@ from devproxy.components.base import probe_url
 from devproxy.core.config import Config
 from devproxy.core.paths import Paths
 from devproxy.platform.base import CA_NICKNAME
-from devproxy.platform.base import NSS_DIR
 from devproxy.platform.base import SYSTEM_CA_DEST
 from devproxy.platform.base import SYSTEM_KEYCHAIN
 from devproxy.platform.base import Action
 from devproxy.platform.base import Platform
 from devproxy.platform.base import Status
 from devproxy.platform.base import file_fingerprints
+from devproxy.platform.base import nss_db_dir
 from devproxy.platform.base import pem_fingerprints
 
 CA_NAME = CA_NICKNAME
@@ -247,7 +247,7 @@ class CertComponent:
         # decision in production construction (the three call sites that do
         # not inject nss_dir). Expand only once here, so every consumer inside
         # the component gets an absolute path.
-        self.nss_dir = (Path(nss_dir) if nss_dir else NSS_DIR).expanduser()
+        self.nss_dir = Path(nss_dir).expanduser() if nss_dir else nss_db_dir()
 
     @property
     def ca_path(self) -> Path:
@@ -265,7 +265,7 @@ class CertComponent:
         """
         try:
             result = checker(ca)
-        except Exception as e:  # noqa: BLE001 -- a probe exception must not take doctor down
+        except Exception as e:  # a probe exception must not take doctor down
             return _TrustProbe(None, f"{type(e).__name__}: {e}")
         if result is None:
             return _TrustProbe(None, "platform returned None")
@@ -306,7 +306,7 @@ class CertComponent:
                 # another platform): use its own DB -- consistency has already
                 # been checked upstream via nss_db_path.
                 raw = getter(target)
-        except Exception:  # noqa: BLE001 -- treat failure to fetch as none
+        except Exception:  # treat failure to fetch as none
             return []
         entries: list[tuple[str, str]] = []
         for nickname_flags in raw or []:
@@ -324,7 +324,7 @@ class CertComponent:
             return None
         try:
             return Path(getter()).expanduser()
-        except Exception:  # noqa: BLE001 -- a failed probe means "platform does not provide it"
+        except Exception:  # a failed probe means "platform does not provide it"
             return None
 
     def _nss_stale(self, ca: Path, nss_dir: Path) -> bool | None:
@@ -347,7 +347,7 @@ class CertComponent:
                 result = checker(ca, CA_NAME, nss_dir=nss_dir)
             else:
                 result = checker(ca, CA_NAME)
-        except Exception:  # noqa: BLE001 -- a failed decision means "undeterminable", not "none"
+        except Exception:  # a failed decision means "undeterminable", not "none"
             return None
         if result is None:
             return None
@@ -368,7 +368,9 @@ class CertComponent:
             )
         try:
             return str(flags_resolver(flags))
-        except Exception as e:  # noqa: BLE001 -- turn it into an explicit failure; never continue with a destructive default
+        except (
+            Exception
+        ) as e:  # turn it into an explicit failure; never continue with a destructive default
             raise RuntimeError(
                 "platform nss_trust_flags failed (refusing to wipe the S/MIME/JAR "
                 f"trust columns): {type(e).__name__}: {e}"
@@ -390,7 +392,7 @@ class CertComponent:
                 result = getter(nickname, nss_dir=nss)
             else:
                 result = getter(nickname)
-        except Exception:  # noqa: BLE001 -- a failed probe is treated as "undeterminable"
+        except Exception:  # a failed probe is treated as "undeterminable"
             return None
         if result is None:
             return None
@@ -454,12 +456,11 @@ class CertComponent:
         """
         try:
             profiles = firefox_profile_dirs()
-        except Exception:  # noqa: BLE001 -- a failed probe is treated as "no Firefox"
+        except Exception:  # a failed probe is treated as "no Firefox"
             return None
         if not profiles:
             return None
         if not self.ca_path.exists():
-            # No CA yet -- nothing to import, hence no hint
             return None
         return f"{FIREFOX_HINT} (CA path: {self.ca_path}; your Firefox profile: {profiles[0]})"
 
@@ -533,7 +534,6 @@ class CertComponent:
         ):
             return None
         if not self.ca_path.exists():
-            # No CA yet -- nothing for the browser to trust, hence no hint
             return None
         if state is OrcaLauncherState.UNRECOGNIZED:
             return ORCA_HINT_MANUAL
@@ -841,7 +841,7 @@ class CertComponent:
         for action in actions:
             try:
                 self._apply_one(action)
-            except Exception as e:  # noqa: BLE001 -- collect first, report once at the end
+            except Exception as e:  # collect first, report once at the end
                 failures.append((action, e))
         if failures:
             detail = "; ".join(f"{a.description} ({e})" for a, e in failures)
@@ -1112,7 +1112,7 @@ class CertComponent:
         if not unconditional:
             stale = self._nss_stale(ca, nss)
             if stale is False:
-                return  # Definitely no stale entry -- idempotent
+                return
             if stale is None:
                 # "Undeterminable" must not be treated as "none": that would
                 # leave the stale root in the DB forever.
@@ -1126,7 +1126,7 @@ class CertComponent:
             has_probe = getattr(self.platform, "nss_has_nickname", None) is not None
             present = self._nss_has_nickname(nss, CA_NAME)
             if present is False:
-                return  # The entry really does not exist -- the target state is reached; idempotent
+                return
             if not has_probe and _nss_missing_output(msg):
                 # The platform offers no probe; only certutil's output is
                 # available

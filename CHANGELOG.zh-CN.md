@@ -10,6 +10,15 @@
 
 ### 新增
 
+- **`devproxy up <name> --daemon -- CMD...`** 在独立的监督进程下启动应用，
+  路由登记且端口就绪后立即返回。监督进程是 devproxy 自己代码在全新解释器里
+  的重新 exec，前台的整套体验随它一起搬家：负责轮转应用输出的日志管道泵
+  （`devproxy logs <name>` 照常可用，现在指向 daemon 的路由日志）、丢失路由
+  的心跳补登记、以及拆掉子进程组的信号转发。监督进程自己的输出在
+  `<state_dir>/supervisors/<name>.log`；`down`、`prune` 与同名 `up` 会先停
+  监督进程，再由它带走应用。路由表新增 `sup_pid`/`sup_proc_start`（旧文件
+  读入不受影响）。project mode（无 name 的 `devproxy up`）拒绝 `--daemon`；
+  前台 `up` 行为零变化。
 - **`devproxy trust --orca`**：给 Orca 桌面端启动脚本注入 `--use-system-trust-store`，
   让它的内嵌 Electron 浏览器信任 devproxy 的 CA。Electron 只信 Chromium 内置的公开根
   证书，既不读系统信任库也不读 NSS 库，所以即便跑过 `devproxy trust`，Orca 内嵌浏览器

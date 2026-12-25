@@ -11,11 +11,6 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-
-class CaddyError(RuntimeError):
-    """Caddy interaction failed: unreachable, invalid config, or reload failure."""
-
-
 # The Admin API is always local (127.0.0.1 by default). urllib's default opener
 # honors http_proxy/HTTPS_PROXY, and an unreachable developer proxy would turn
 # every api() call into (0, None) -> "Caddy is not running" (exit 3) with the

@@ -18,7 +18,6 @@ sync).
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
@@ -26,12 +25,15 @@ import time
 from dataclasses import dataclass
 from dataclasses import field
 from pathlib import Path
+from typing import Literal
 
 from devproxy.core.config import Config
 from devproxy.core.logs import rotate_at_start
 from devproxy.core.paths import Paths
 from devproxy.gateway.names import domain_for
 from devproxy.gateway.names import port_env_name
+from devproxy.gateway.payload import PAYLOAD_ENV
+from devproxy.gateway.payload import dump_payload
 from devproxy.gateway.project import MODE_EXPOSE
 from devproxy.gateway.project import MODE_UP
 from devproxy.gateway.project import ProjectFile
@@ -40,6 +42,7 @@ from devproxy.gateway.project import referenced_port_vars
 from devproxy.gateway.routes import Route
 from devproxy.gateway.routes import RouteTableError
 from devproxy.gateway.runner import UpError
+from devproxy.gateway.runner import UpRequest
 from devproxy.gateway.runner import alloc_port
 from devproxy.gateway.runner import kill_pid_group
 from devproxy.gateway.runner import reachable
@@ -53,7 +56,6 @@ from devproxy.gateway.store import RouteStoreError
 # only by module path string -- no import, so the gateway layer does not end
 # up depending on the CLI layer.
 WORKER_MODULE = "devproxy.cli._worker"
-PAYLOAD_ENV = "DEVPROXY_UP_PAYLOAD"
 
 # The worker goes through "start -> ready" before registering the route, and
 # sync leaves some extra margin after that; the real timeout is enforced by
@@ -71,22 +73,23 @@ class SyncPlan:
     conflict: list[tuple[ProjectRoute, Route, str]] = field(default_factory=list)
     prune: list[Route] = field(default_factory=list)
 
-    @property
-    def has_changes(self) -> bool:
-        return bool(self.create_up or self.create_expose or self.prune)
-
 
 @dataclass
 class SyncOutcome:
     """The final outcome for one route."""
 
     name: str
-    status: str  # created | skipped | conflict | failed | pruned
+    status: Literal["created", "skipped", "conflict", "failed", "pruned", "restarted"]
     detail: str = ""
     domain: str | None = None
     port: int | None = None
     log_path: Path | None = None
     hint: str = ""
+    # The app's last output lines. In the background modes the app's stderr
+    # lands in the route log -- and *that* is where the real reason lives
+    # ("Address already in use"), not in the exit code. The lines are kept
+    # apart (not joined into one line) so the reason stays readable.
+    log_tail: list[str] = field(default_factory=list)
 
 
 def route_log_path(paths: Paths, name: str) -> Path:
@@ -266,9 +269,19 @@ def execute_sync_plan(
                 )
             )
         else:
-            tail = _log_tail(log_path)
-            detail = f"{reason}: {tail}" if tail else reason
-            record(SyncOutcome(declared.name, "failed", detail, log_path=log_path))
+            # The reason stays one line; the app's own output travels in
+            # log_tail so the CLI can render it as a readable block (the
+            # old " / "-joined tail mangled multi-line messages into
+            # fragments like "98] / start").
+            record(
+                SyncOutcome(
+                    declared.name,
+                    "failed",
+                    reason,
+                    log_path=log_path,
+                    log_tail=_log_tail_lines(log_path),
+                )
+            )
 
     # 4) Skips and conflicts (report only, take no action).
     for declared, current in plan.skip:
@@ -385,7 +398,7 @@ def prune_routes(store: RouteStore, routes: list[Route]) -> list[Route]:
         for name, snapshot in snapshots.items():
             current = table.get(name)
             if current is None:
-                continue  # gone already; nothing to remove
+                continue
             if (current.pid, current.proc_start, current.source) != snapshot:
                 continue  # re-registered while we were confirming: keep it
             table.remove(name)
@@ -393,6 +406,11 @@ def prune_routes(store: RouteStore, routes: list[Route]) -> list[Route]:
 
     store.mutate(apply)
     for route in removed:
+        if route.supervisor_pid:
+            # Daemon route: the supervisor owns the app group -- it stops the
+            # app group and deregisters; the app-group kill below is the
+            # fallback for a supervisor that is already gone.
+            kill_pid_group(route.supervisor_pid, route.supervisor_process_start)
         if route.pid:
             # Include the process identity recorded at registration -- the
             # pid may have been reused; do not kill when the identity does
@@ -534,25 +552,22 @@ def _spawn_worker(
     after sync itself exits; the working directory is **the directory
     containing the project file** (not the user's current directory).
     """
-    payload = {
-        "name": declared.name,
-        "command": list(declared.command or []),
-        "port": port,
-        "ready_timeout": declared.ready_timeout,
-        "cwd": str(project.project_dir),
-        "source": str(project.path),
-        "log_path": str(log_path),
+    request = UpRequest(
+        name=declared.name,
+        cmd=list(declared.command or []),
+        port=port,
+        ready_timeout=declared.ready_timeout,
+        cwd=project.project_dir,
+        source=str(project.path),
+        log_path=log_path,
         # Sibling ports (DEVPROXY_<NAME>_PORT) -- the app's own port is
         # already in the payload as "port".
-        "extra_env": extra_env,
-    }
-    # Only added when declared: a JSON null would blur "not declared" and
-    # "declared" apart for the worker.
-    if declared.health_check:
-        payload["health_check"] = declared.health_check
+        extra_env=extra_env,
+        health_check=declared.health_check,
+    )
     env = dict(os.environ)
-    env[PAYLOAD_ENV] = json.dumps(payload)
-    env["PYTHONPATH"] = _pythonpath()
+    env[PAYLOAD_ENV] = dump_payload(request)
+    env["PYTHONPATH"] = pythonpath_for_subprocess()
     log_path.parent.mkdir(parents=True, exist_ok=True)
     # Move the previous run's log to .1: repeated restarts do not pile logs
     # into one
@@ -572,7 +587,7 @@ def _spawn_worker(
     )
 
 
-def _pythonpath() -> str:
+def pythonpath_for_subprocess() -> str:
     """Put this package's parent directory on PYTHONPATH -- the background
     process must be able to import devproxy.
 
@@ -612,12 +627,17 @@ def _wait_ready(
         time.sleep(0.15)
 
 
-def _log_tail(path: Path, lines: int = 3) -> str:
-    """Take the last few log lines -- used to surface the cause when a
-    background process fails."""
+def _log_tail_lines(path: Path, lines: int = 10) -> list[str]:
+    """The last lines of a route log -- where the reason of a failed start
+    actually is.
+
+    The app's own output (and the worker's report about it) both land in the
+    route log. The lines are returned as they are: joining them into one
+    line is what turned "Address already in use[98]" into a fragment.
+    """
     try:
         content = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return ""
-    tail = [line.strip() for line in content.splitlines() if line.strip()]
-    return " / ".join(tail[-lines:])
+        return []
+    tail = [line.rstrip() for line in content.splitlines() if line.strip()]
+    return tail[-lines:]

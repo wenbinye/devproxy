@@ -13,14 +13,14 @@ from pathlib import Path
 
 import pytest
 
+from devproxy.platform import get_platform
 from devproxy.platform import macos as macos_mod
 from devproxy.platform.base import ElevatedSession
 from devproxy.platform.base import Platform
+from devproxy.platform.base import render_resolver_file
 from devproxy.platform.macos import MacOSElevated
 from devproxy.platform.macos import MacOSPlatform
-from devproxy.platform.macos import get_platform
 from devproxy.platform.macos import render_plist
-from devproxy.platform.macos import render_resolver_file
 
 
 @pytest.fixture

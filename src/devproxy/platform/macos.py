@@ -24,8 +24,6 @@ from pathlib import Path
 from devproxy.core.paths import default_state_dir
 from devproxy.platform.base import RESOLVER_DIR
 from devproxy.platform.base import ElevatedSession
-from devproxy.platform.base import Platform
-from devproxy.platform.base import render_resolver_file as _render_resolver_file
 
 LAUNCH_AGENTS = "Library/LaunchAgents"
 LAUNCH_DAEMONS = "/Library/LaunchDaemons"
@@ -154,16 +152,6 @@ def render_plist(
     if description:
         data["Description"] = description
     return plistlib.dumps(data).decode("utf-8")
-
-
-def render_resolver_file(port: int) -> str:
-    """/etc/resolver/<suffix> contents.
-
-    macOS natively supports per-domain resolvers; there is no need to touch
-    /etc/resolv.conf. The implementation lives in platform/base.py — the DNS
-    component needs the same format too.
-    """
-    return _render_resolver_file(port)
 
 
 class MacOSElevated:
@@ -581,10 +569,3 @@ class MacOSPlatform:
             head = arg[: idx + 1]
             return f"{head}{self.user_home / arg[idx + 3 :]}"
         return arg
-
-
-def get_platform() -> Platform:
-    """Cross-platform dispatch factory (placed here per the brief; the implementation is in platform/__init__.py)."""
-    from devproxy.platform import get_platform as _dispatch
-
-    return _dispatch()

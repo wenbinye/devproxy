@@ -10,7 +10,7 @@ lives in this separate process:
 - app exits -> the route is unregistered automatically (same semantics as foreground `devproxy up`);
 - sync exiting does not affect it -- it lives in its own session and keeps the app company.
 
-The payload comes from the `DEVPROXY_UP_PAYLOAD` environment variable (JSON); the command
+The payload comes from the environment (see gateway.payload); the command
 line stays for `python -m` itself, so the app's own arguments never mix with devproxy's.
 """
 
@@ -25,24 +25,12 @@ import typer
 
 from devproxy.cli._context import _require_caddyfile
 from devproxy.cli._context import build_context
+from devproxy.gateway.payload import load_payload
 from devproxy.gateway.routes import RouteTableError
 from devproxy.gateway.runner import PreconditionError
 from devproxy.gateway.runner import UpError
-from devproxy.gateway.runner import UpRequest
 from devproxy.gateway.runner import UpRunner
 from devproxy.gateway.store import RouteStoreError
-
-PAYLOAD_ENV = "DEVPROXY_UP_PAYLOAD"
-
-
-def _load_payload() -> dict:
-    raw = os.environ.get(PAYLOAD_ENV)
-    if not raw:
-        raise ValueError(f"missing environment variable {PAYLOAD_ENV}")
-    payload = json.loads(raw)
-    if not isinstance(payload, dict):
-        raise ValueError("the payload must be a JSON object")
-    return payload
 
 
 class _LogProxy:
@@ -75,22 +63,15 @@ class _LogProxy:
         return False
 
 
-def main(argv: list[str] | None = None) -> int:
+def main() -> int:
     """Run one up and stay with the app. Returns the process exit code."""
     try:
-        payload = _load_payload()
+        request = load_payload()
     except (ValueError, json.JSONDecodeError) as e:
         print(f"devproxy: {e}", file=sys.stderr)
         return 2
-    try:
-        name = str(payload["name"])
-        command = [str(part) for part in payload["command"]]
-    except (KeyError, TypeError) as e:
-        print(f"devproxy: the payload is missing a field: {e}", file=sys.stderr)
-        return 2
 
-    cwd = payload.get("cwd")
-    log_path = payload.get("log_path")
+    log_path = request.log_path
     if log_path:
         # The worker's own output goes into the log file too: reopened on every write, so
         # after a rotation the next message lands in the **new** file instead of following
@@ -98,17 +79,6 @@ def main(argv: list[str] | None = None) -> int:
         proxy = _LogProxy(Path(log_path))
         sys.stdout = proxy
         sys.stderr = proxy
-    request = UpRequest(
-        name=name,
-        cmd=command,
-        port=payload.get("port"),
-        ready_timeout=payload.get("ready_timeout"),
-        cwd=Path(cwd) if cwd else None,
-        source=payload.get("source"),
-        log_path=Path(log_path) if log_path else None,
-        extra_env={str(k): str(v) for k, v in (payload.get("extra_env") or {}).items()},
-        health_check=payload.get("health_check"),
-    )
     try:
         paths, config, store, admin = build_context()
         _require_caddyfile(paths)

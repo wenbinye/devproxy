@@ -226,6 +226,6 @@ def _restart_caddy(platform: Platform) -> list[str]:
     try:
         platform.enable_service("caddy")
         platform.restart_service("caddy")
-    except Exception as exc:  # noqa: BLE001 -- a failing service must not roll back the file migration
+    except Exception as exc:  # a failing service must not roll back the file migration
         return [f"caddy service could not be restarted ({exc}); devproxy setup will continue"]
     return []

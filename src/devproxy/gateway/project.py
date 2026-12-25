@@ -69,10 +69,6 @@ class ProjectRoute:
     # port accepts connections".
     health_check: str | None = None
 
-    @property
-    def is_up(self) -> bool:
-        return self.mode == MODE_UP
-
 
 @dataclass(frozen=True)
 class ProjectFile:
@@ -707,8 +703,6 @@ def _port_env_names(root: Path) -> list[str]:
             key = line.split("=", 1)[0].strip()
             if key != "PORT" and not key.endswith("_PORT"):
                 continue
-            # Keep only likely web listening ports: database/cache/LDAP ones
-            # are unrelated to devproxy
             upper = key.upper()
             if any(word in upper for word in _NON_WEB_PORT_WORDS):
                 continue

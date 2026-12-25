@@ -197,6 +197,6 @@ def run_migration(request: MigrationRequest) -> MigrationOutcome:
         # everything as an "interruption" and never leaves the user with just a
         # traceback.
         notes.extend(_restart_caddy(platform))
-    except BaseException as exc:  # noqa: BLE001 -- includes KeyboardInterrupt, must restore
+    except BaseException as exc:  # includes KeyboardInterrupt, must restore
         _restore_after_failure(platform, backup, exc, notes=notes)
     return MigrationOutcome(backup=backup, config=config, notes=notes)

@@ -40,7 +40,7 @@ class UnreadablePath(Path):
     if hasattr(type(Path()), "_flavour"):  # path subclasses on Python 3.11 need it
         _flavour = type(Path())._flavour
 
-    def read_text(self, *args, **kwargs):  # noqa: D102 -- overridden on purpose
+    def read_text(self, *args, **kwargs):
         raise PermissionError(13, "Permission denied", str(self))
 
 
