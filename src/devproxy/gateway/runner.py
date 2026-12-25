@@ -120,6 +120,54 @@ class UpRequest:
     supervisor_process_start: str | None = None
 
 
+# How many lines of the app's own output a failure message quotes.
+_APP_LOG_TAIL_LINES = 10
+
+# How much of the log file is read to get those lines (a route log can grow
+# to megabytes; the tail is all the user needs).
+_APP_LOG_TAIL_BYTES = 8192
+
+
+def _app_log_context(req: UpRequest) -> tuple[Path, list[str]] | None:
+    """The app's log file and its last lines; None when the output was not
+    captured into a file.
+
+    The exit code alone says nothing about *why* the app failed -- "Address
+    already in use" lives in the app's own output. In the background modes
+    that output is captured into the route log, so the failure message has
+    to quote it: otherwise the user is left with "child exited first
+    (code=98)" and no way to find the reason.
+
+    In the foreground single-route mode the output goes to the terminal
+    (the user is looking right at it), so there is nothing to quote.
+    """
+    if req.log_path is None:
+        return None
+    try:
+        with req.log_path.open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            size = handle.tell()
+            handle.seek(max(0, size - _APP_LOG_TAIL_BYTES))
+            data = handle.read()
+    except OSError:
+        return req.log_path, []
+    lines = data.decode("utf-8", errors="replace").splitlines()
+    return req.log_path, [line.rstrip() for line in lines if line.strip()][-_APP_LOG_TAIL_LINES:]
+
+
+def _app_log_suffix(req: UpRequest) -> str:
+    """The block a failure message gets: where the app's output is, and what
+    it said. Empty when the output was not captured into a file."""
+    context = _app_log_context(req)
+    if context is None:
+        return ""
+    path, lines = context
+    block = f"\n   app log: {path}\n   last output:"
+    for line in lines:
+        block += f"\n     {line}"
+    return block
+
+
 def _start_log_pump(stream, path: Path) -> None:
     """Move the child's output into the log file (background thread).
 
@@ -566,7 +614,7 @@ class UpRunner:
         watcher: threading.Thread | None = None
         try:
             proc = self._spawn(req, port, child)
-            self._wait_ready(proc, port, self._timeout(req), health_check=req.health_check)
+            self._wait_ready(req, proc, port, self._timeout(req), health_check=req.health_check)
 
             route = self._make_route(req, port, child)
             # Set the flag before registering: a signal may arrive inside
@@ -694,6 +742,7 @@ class UpRunner:
 
     def _wait_ready(
         self,
+        req: UpRequest,
         proc: subprocess.Popen,
         port: int,
         timeout: int,
@@ -714,20 +763,25 @@ class UpRunner:
             status = _leader_status(proc)
             if status is not None:
                 if status == _EXIT_CODE_PENDING:
-                    raise UpError("child exited before it became ready; not registered")
-                raise UpError(f"child exited first (code={status}); not registered")
+                    raise UpError(
+                        "child exited before it became ready; not registered" + _app_log_suffix(req)
+                    )
+                raise UpError(
+                    f"child exited first (code={status}); not registered" + _app_log_suffix(req)
+                )
             if reachable(port, timeout=1):
                 if health_check is not None:
-                    self._wait_health(proc, health_check, port, deadline)
+                    self._wait_health(req, proc, health_check, port, deadline)
                 return
             time.sleep(0.3)
         raise UpError(
             f"ready timeout ({timeout}s) -- the app may not be using $PORT; "
-            "specify one explicitly with --port"
+            "specify one explicitly with --port" + _app_log_suffix(req)
         )
 
     def _wait_health(
         self,
+        req: UpRequest,
         proc: subprocess.Popen,
         health_check: str,
         port: int,
@@ -745,15 +799,20 @@ class UpRunner:
             status = _leader_status(proc)
             if status is not None:
                 if status == _EXIT_CODE_PENDING:
-                    raise UpError("child exited before the health check passed; not registered")
-                raise UpError(f"child exited first (code={status}); not registered")
+                    raise UpError(
+                        "child exited before the health check passed; not registered"
+                        + _app_log_suffix(req)
+                    )
+                raise UpError(
+                    f"child exited first (code={status}); not registered" + _app_log_suffix(req)
+                )
             ok, last = probe_health(health_check, port)
             if ok:
                 return
             if time.monotonic() >= deadline:
                 raise UpError(
                     "health check did not pass within the ready timeout: "
-                    f"{health_url(health_check, port)} ({last})"
+                    f"{health_url(health_check, port)} ({last})" + _app_log_suffix(req)
                 )
             time.sleep(0.5)
 

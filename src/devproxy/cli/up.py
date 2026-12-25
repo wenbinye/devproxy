@@ -193,6 +193,12 @@ def up(
     raise typer.Exit(rc)
 
 
+# How many lines of the supervisor's own report a failed daemon start
+# quotes. The report is several lines (the reason, the app log path, the
+# app's last output) -- quoting one of them would drop the reason.
+_SUPERVISOR_TAIL_LINES = 10
+
+
 def _up_daemon(
     name: str,
     cmd: list[str],
@@ -266,17 +272,21 @@ def _fail_daemon_start(reason: str, proc, supervisor_log: Path, app_log: Path) -
     The exit code follows the supervisor's own: it exits 3 for an unmet
     precondition (Caddy not running, Caddyfile missing) -- the same code the
     foreground up would produce, so scripts can branch identically.
+
+    The supervisor's own report is quoted as a block: it is several lines
+    (the reason, the app log path, the app's last output), and quoting only
+    its last line would drop the reason itself.
     """
-    tail = ""
     try:
         lines = supervisor_log.read_text(encoding="utf-8", errors="replace").splitlines()
-        while lines and not lines[-1].strip():
-            lines.pop()
-        tail = lines[-1].strip() if lines else ""
+        lines = [line.strip() for line in lines if line.strip()]
     except OSError:
-        pass
+        lines = []
     code = EXIT_PRECONDITION if proc.poll() == 3 else EXIT_FAIL
-    detail = f"\n   supervisor said: {tail}" if tail else ""
+    detail = ""
+    if lines:
+        quoted = "\n     ".join(lines[-_SUPERVISOR_TAIL_LINES:])
+        detail = f"\n   supervisor said:\n     {quoted}"
     s.fail(
         f"{reason}\n   supervisor log: {supervisor_log}\n   app log: {app_log}{detail}",
         code,

@@ -502,6 +502,111 @@ def test_ctrl_c_while_waiting_cancels_the_daemon_start(daemon_env):
         _cleanup(daemon_env)
 
 
+# --------------------------------------------- project-mode failure diagnostics
+# Owner feedback: a route that failed to start produced "child exited first
+# (code=98)" with no pointer to the app's output -- where the real reason
+# ("Address already in use") was sitting in the route log.
+
+APP_STARTS_AND_LISTENS_NOTHING = """
+import os, time
+print('starting up...', flush=True)
+time.sleep(60)
+"""
+
+APP_HTTP_503 = """
+import os
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+print('web server starting on port', os.environ['PORT'], flush=True)
+
+class H(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+    def do_GET(self):
+        self.send_response(503)
+        self.send_header('Content-Length', '0')
+        self.end_headers()
+    def log_message(self, format, *args):
+        pass
+
+HTTPServer(('127.0.0.1', int(os.environ['PORT'])), H).serve_forever()
+"""
+
+
+def _project_dir(tmp: Path, toml_text: str) -> Path:
+    project_dir = tmp / "project"
+    project_dir.mkdir()
+    (project_dir / "devproxy.toml").write_text(toml_text, encoding="utf-8")
+    return project_dir
+
+
+def test_project_failure_quotes_the_apps_own_output(daemon_env, monkeypatch):
+    """The app prints the real reason to stderr and dies: the summary must
+    quote it and say where the route log is."""
+    app_script = daemon_env.tmp / "failing_app.sh"
+    # The sleep gives the log pump time to flush the line before the worker
+    # exits -- without it the parent could read the log before the reason
+    # landed in it (a race, not a property of the code).
+    app_script.write_text(
+        "#!/bin/sh\necho failed to bind: Address already in use >&2\nsleep 0.3\nexit 98\n",
+        encoding="utf-8",
+    )
+    app_script.chmod(0o755)
+    project_dir = _project_dir(
+        daemon_env.tmp, f'[[routes]]\nname = "web"\ncommand = ["{app_script}"]\n'
+    )
+    monkeypatch.chdir(project_dir)
+    try:
+        res = CliRunner().invoke(app, ["up"])
+        assert res.exit_code == 1, res.output
+        assert "failed to bind: Address already in use" in res.output, res.output
+        assert "route log:" in res.output, res.output
+        assert daemon_env.route("web") is None, "a failed start must not register a route"
+    finally:
+        _cleanup(daemon_env)
+
+
+def test_project_ready_timeout_names_the_route_log(daemon_env, monkeypatch):
+    """The app never binds the port: the ready-timeout failure points at the
+    route log and quotes the app's own output."""
+    app_script = daemon_env.tmp / "never_listens.py"
+    app_script.write_text(APP_STARTS_AND_LISTENS_NOTHING, encoding="utf-8")
+    project_dir = _project_dir(
+        daemon_env.tmp,
+        f'[[routes]]\nname = "web"\ncommand = ["{sys.executable}", "{app_script}"]\n'
+        "ready_timeout = 2\n",
+    )
+    monkeypatch.chdir(project_dir)
+    try:
+        res = CliRunner().invoke(app, ["up"])
+        assert res.exit_code == 1, res.output
+        assert "ready timeout (2s)" in res.output, res.output
+        assert "starting up..." in res.output, res.output
+        assert "route log:" in res.output, res.output
+    finally:
+        _cleanup(daemon_env)
+
+
+def test_project_health_check_failure_names_the_route_log(daemon_env, monkeypatch):
+    """The app listens but answers 503: the health-check failure quotes the
+    app's output too."""
+    app_script = daemon_env.tmp / "http_503.py"
+    app_script.write_text(APP_HTTP_503, encoding="utf-8")
+    project_dir = _project_dir(
+        daemon_env.tmp,
+        f'[[routes]]\nname = "web"\ncommand = ["{sys.executable}", "{app_script}"]\n'
+        'health_check = "/health"\nready_timeout = 2\n',
+    )
+    monkeypatch.chdir(project_dir)
+    try:
+        res = CliRunner().invoke(app, ["up"])
+        assert res.exit_code == 1, res.output
+        assert "health check did not pass" in res.output, res.output
+        assert "web server starting on port" in res.output, res.output
+        assert "route log:" in res.output, res.output
+    finally:
+        _cleanup(daemon_env)
+
+
 # ------------------------------------------------------------------- units
 
 

@@ -85,6 +85,11 @@ class SyncOutcome:
     port: int | None = None
     log_path: Path | None = None
     hint: str = ""
+    # The app's last output lines. In the background modes the app's stderr
+    # lands in the route log -- and *that* is where the real reason lives
+    # ("Address already in use"), not in the exit code. The lines are kept
+    # apart (not joined into one line) so the reason stays readable.
+    log_tail: list[str] = field(default_factory=list)
 
 
 def route_log_path(paths: Paths, name: str) -> Path:
@@ -264,9 +269,19 @@ def execute_sync_plan(
                 )
             )
         else:
-            tail = _log_tail(log_path)
-            detail = f"{reason}: {tail}" if tail else reason
-            record(SyncOutcome(declared.name, "failed", detail, log_path=log_path))
+            # The reason stays one line; the app's own output travels in
+            # log_tail so the CLI can render it as a readable block (the
+            # old " / "-joined tail mangled multi-line messages into
+            # fragments like "98] / start").
+            record(
+                SyncOutcome(
+                    declared.name,
+                    "failed",
+                    reason,
+                    log_path=log_path,
+                    log_tail=_log_tail_lines(log_path),
+                )
+            )
 
     # 4) Skips and conflicts (report only, take no action).
     for declared, current in plan.skip:
@@ -612,12 +627,17 @@ def _wait_ready(
         time.sleep(0.15)
 
 
-def _log_tail(path: Path, lines: int = 3) -> str:
-    """Take the last few log lines -- used to surface the cause when a
-    background process fails."""
+def _log_tail_lines(path: Path, lines: int = 10) -> list[str]:
+    """The last lines of a route log -- where the reason of a failed start
+    actually is.
+
+    The app's own output (and the worker's report about it) both land in the
+    route log. The lines are returned as they are: joining them into one
+    line is what turned "Address already in use[98]" into a fragment.
+    """
     try:
         content = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return ""
-    tail = [line.strip() for line in content.splitlines() if line.strip()]
-    return " / ".join(tail[-lines:])
+        return []
+    tail = [line.rstrip() for line in content.splitlines() if line.strip()]
+    return tail[-lines:]
