@@ -265,7 +265,7 @@ class CertComponent:
         """
         try:
             result = checker(ca)
-        except Exception as e:  # noqa: BLE001 -- a probe exception must not take doctor down
+        except Exception as e:  # a probe exception must not take doctor down
             return _TrustProbe(None, f"{type(e).__name__}: {e}")
         if result is None:
             return _TrustProbe(None, "platform returned None")
@@ -306,7 +306,7 @@ class CertComponent:
                 # another platform): use its own DB -- consistency has already
                 # been checked upstream via nss_db_path.
                 raw = getter(target)
-        except Exception:  # noqa: BLE001 -- treat failure to fetch as none
+        except Exception:  # treat failure to fetch as none
             return []
         entries: list[tuple[str, str]] = []
         for nickname_flags in raw or []:
@@ -324,7 +324,7 @@ class CertComponent:
             return None
         try:
             return Path(getter()).expanduser()
-        except Exception:  # noqa: BLE001 -- a failed probe means "platform does not provide it"
+        except Exception:  # a failed probe means "platform does not provide it"
             return None
 
     def _nss_stale(self, ca: Path, nss_dir: Path) -> bool | None:
@@ -347,7 +347,7 @@ class CertComponent:
                 result = checker(ca, CA_NAME, nss_dir=nss_dir)
             else:
                 result = checker(ca, CA_NAME)
-        except Exception:  # noqa: BLE001 -- a failed decision means "undeterminable", not "none"
+        except Exception:  # a failed decision means "undeterminable", not "none"
             return None
         if result is None:
             return None
@@ -368,7 +368,9 @@ class CertComponent:
             )
         try:
             return str(flags_resolver(flags))
-        except Exception as e:  # noqa: BLE001 -- turn it into an explicit failure; never continue with a destructive default
+        except (
+            Exception
+        ) as e:  # turn it into an explicit failure; never continue with a destructive default
             raise RuntimeError(
                 "platform nss_trust_flags failed (refusing to wipe the S/MIME/JAR "
                 f"trust columns): {type(e).__name__}: {e}"
@@ -390,7 +392,7 @@ class CertComponent:
                 result = getter(nickname, nss_dir=nss)
             else:
                 result = getter(nickname)
-        except Exception:  # noqa: BLE001 -- a failed probe is treated as "undeterminable"
+        except Exception:  # a failed probe is treated as "undeterminable"
             return None
         if result is None:
             return None
@@ -454,7 +456,7 @@ class CertComponent:
         """
         try:
             profiles = firefox_profile_dirs()
-        except Exception:  # noqa: BLE001 -- a failed probe is treated as "no Firefox"
+        except Exception:  # a failed probe is treated as "no Firefox"
             return None
         if not profiles:
             return None
@@ -841,7 +843,7 @@ class CertComponent:
         for action in actions:
             try:
                 self._apply_one(action)
-            except Exception as e:  # noqa: BLE001 -- collect first, report once at the end
+            except Exception as e:  # collect first, report once at the end
                 failures.append((action, e))
         if failures:
             detail = "; ".join(f"{a.description} ({e})" for a, e in failures)

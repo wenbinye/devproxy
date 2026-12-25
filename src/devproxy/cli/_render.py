@@ -43,7 +43,7 @@ def _print_trust_hint_if_needed(paths, config) -> None:
     try:
         if comp.fully_trusted():
             return
-    except Exception:  # noqa: BLE001 -- a failed hint must not disturb the main flow
+    except Exception:  # a failed hint must not disturb the main flow
         return
     if not comp.ca_path.exists():
         return
@@ -133,7 +133,7 @@ def _global_scope_notes(plan) -> list[str]:
             continue
         try:
             note = fn()
-        except Exception as e:  # noqa: BLE001 -- a failed disclosure does not block setup
+        except Exception as e:  # a failed disclosure does not block setup
             err_console.print(
                 f"devproxy: cannot get the machine-wide scope note for "
                 f"{escape(r.name)}: {escape(str(e))}"
@@ -156,7 +156,7 @@ def component_note(component, method: str) -> str | None:
         return None
     try:
         note = fn()
-    except Exception:  # noqa: BLE001 -- a failed hint must not disturb the main flow
+    except Exception:  # a failed hint must not disturb the main flow
         return None
     return note or None
 

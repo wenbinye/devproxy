@@ -135,7 +135,6 @@ class FakePlatform:
         self.dns_answers: dict[str, str | None] = {}
         self.dns_queries: list[str] = []
         self.http_result = True
-        self.http_results: dict[str, bool] = {}
         self.http_probes: list[str] = []
         # Isolated directory for unit files on disk — never read/write the real ~/.config/systemd/user
         self._unit_tmp = tempfile.TemporaryDirectory(prefix="devproxy-fake-units-")
@@ -332,7 +331,7 @@ class FakePlatform:
 
     def http_ok(self, url: str) -> bool:
         self.http_probes.append(url)
-        return self.http_results.get(url, self.http_result)
+        return self.http_result
 
     def ca_trusted(self, ca: Path) -> bool:
         return Path(ca) in self.trusted

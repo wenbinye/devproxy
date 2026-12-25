@@ -32,7 +32,6 @@ from typing import Any
 from devproxy.core.config import Config
 from devproxy.core.logs import RotatingLogWriter
 from devproxy.gateway.caddy import CaddyAdmin
-from devproxy.gateway.caddy import CaddyError
 from devproxy.gateway.health import health_url
 from devproxy.gateway.health import probe as probe_health
 from devproxy.gateway.names import domain_for
@@ -864,7 +863,7 @@ class UpRunner:
                     self.store.mutate(apply)
                 except _RouteGone:
                     return  # route no longer exists; end the thread
-            except (RouteStoreError, RouteTableError, CaddyError, OSError) as e:
+            except (RouteStoreError, RouteTableError, OSError) as e:
                 message = f"{type(e).__name__}: {e}"
                 if message != last_error:
                     print(
@@ -873,7 +872,7 @@ class UpRunner:
                         file=sys.stderr,
                     )
                     last_error = message
-            except Exception as e:  # noqa: BLE001 - an unknown exception must not kill the daemon thread silently
+            except Exception as e:  # an unknown exception must not kill the daemon thread silently
                 print(
                     f"⚠️  devproxy: heartbeat for route {route.name} hit an "
                     f"unexpected exception; stopping: {e}",

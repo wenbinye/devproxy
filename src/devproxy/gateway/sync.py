@@ -71,10 +71,6 @@ class SyncPlan:
     conflict: list[tuple[ProjectRoute, Route, str]] = field(default_factory=list)
     prune: list[Route] = field(default_factory=list)
 
-    @property
-    def has_changes(self) -> bool:
-        return bool(self.create_up or self.create_expose or self.prune)
-
 
 @dataclass
 class SyncOutcome:

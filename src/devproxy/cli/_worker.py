@@ -75,7 +75,7 @@ class _LogProxy:
         return False
 
 
-def main(argv: list[str] | None = None) -> int:
+def main() -> int:
     """Run one up and stay with the app. Returns the process exit code."""
     try:
         payload = _load_payload()

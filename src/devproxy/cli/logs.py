@@ -28,7 +28,7 @@ def _route_log_files() -> list[Path]:
     """The route log files that exist (sorted by name)."""
     try:
         paths, _, _, _ = s.build_context()
-    except Exception:  # noqa: BLE001 -- unreadable means none; this must not raise
+    except Exception:  # unreadable means none; this must not raise
         return []
     log_dir = paths.log_dir / "routes"
     if not log_dir.is_dir():
@@ -89,7 +89,7 @@ _PALETTE = (
 )
 
 
-def _follow_project(project_path: Path, names: list[str]) -> None:
+def _follow_project(names: list[str]) -> None:
     """Follow the logs of every app in this project. One is tail -f; several get coloured tags."""
     paths, _, _, _ = s.build_context()
     targets: list[tuple[str, Path]] = []
@@ -325,7 +325,7 @@ def logs(
                 s.err_console.print(f"⚠️  {escape(str(e))} -- following caddy instead")
             else:
                 names = [route.name for route in project.routes]
-                _follow_project(found, names)
+                _follow_project(names)
                 raise typer.Exit(0)
         service = "caddy"
 

@@ -143,7 +143,7 @@ def unit_exec_argv(text: str) -> list[str] | None:
     """
     try:
         data = plistlib.loads(text.encode("utf-8"))
-    except Exception:  # noqa: BLE001 — not a plist, treat it as a systemd unit
+    except Exception:  # not a plist, treat it as a systemd unit
         data = None
     if isinstance(data, dict):
         argv = data.get("ProgramArguments")

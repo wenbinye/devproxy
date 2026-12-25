@@ -96,7 +96,7 @@ def uninstall(
 
     try:
         plan = _plan(purge, remove_ca)
-    except Exception as e:  # noqa: BLE001 -- a failed plan must become a readable message + exit 1
+    except Exception as e:  # a failed plan must become a readable message + exit 1
         s.fail(str(e))
 
     s.render_uninstall_plan(plan, dry_run=dry_run)

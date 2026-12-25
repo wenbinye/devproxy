@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Protocol
-from typing import runtime_checkable
 
 from devproxy.platform.base import Action
 from devproxy.platform.base import Status
@@ -76,7 +75,6 @@ def probe_url(routes_json: Path, sites_caddy: Path) -> str | None:
     return None
 
 
-@runtime_checkable
 class Component(Protocol):
     name: str
 

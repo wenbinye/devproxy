@@ -69,10 +69,6 @@ class ProjectRoute:
     # port accepts connections".
     health_check: str | None = None
 
-    @property
-    def is_up(self) -> bool:
-        return self.mode == MODE_UP
-
 
 @dataclass(frozen=True)
 class ProjectFile:

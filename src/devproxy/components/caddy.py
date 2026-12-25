@@ -19,7 +19,6 @@ import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
-from devproxy.components.base import has_localhost_site
 from devproxy.components.base import probe_url
 from devproxy.core.caddy_env import load_extra_env
 from devproxy.core.config import Config
@@ -540,10 +539,6 @@ class CaddyComponent:
             if any(line.strip() and not line.strip().startswith("#") for line in text.splitlines()):
                 return True
         return False
-
-    def _has_localhost_site(self) -> bool:
-        """Whether sites.caddy contains a localhost site block (exact match on the site address)."""
-        return has_localhost_site(self.paths.sites_caddy)
 
     def _probe_url(self) -> str | None:
         """TLS probe target: prefer the first registered route, otherwise localhost when a localhost site actually exists.
