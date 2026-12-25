@@ -56,7 +56,7 @@ from devproxy.gateway.runner import UpRunner
 from devproxy.gateway.runner import proc_start_time
 from devproxy.gateway.runner import reachable
 from devproxy.gateway.store import RouteStoreError
-from devproxy.gateway.sync import _pythonpath
+from devproxy.gateway.sync import pythonpath_for_subprocess
 
 SUPERVISOR_MODULE = "devproxy.daemon.supervisor"
 
@@ -148,7 +148,7 @@ def spawn_supervisor(req: UpRequest, sup_log: Path) -> subprocess.Popen:
     env[PAYLOAD_ENV] = json.dumps(payload)
     # Same reason as the sync worker: when running straight from the source
     # tree the fresh interpreter must find the package.
-    env["PYTHONPATH"] = _pythonpath()
+    env["PYTHONPATH"] = pythonpath_for_subprocess()
     sup_log.parent.mkdir(parents=True, exist_ok=True)
     # Both logs are rotated before start (not truncated): a restart keeps the
     # previous run's tail, and an oversized one moves to .1 -- same rule as

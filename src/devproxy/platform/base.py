@@ -26,14 +26,6 @@ SYSTEM_TRUST_DIR = Path("/etc/ssl/certs")
 # it can be cleaned up; see CertComponent's remove-legacy-system-ca action.
 LEGACY_SYSTEM_CA = Path("/usr/local/share/ca-certificates/caddy-local.crt")
 
-# **Template** for the default NSS database location: `~` is left unexpanded
-# (pathlib does not understand the tilde). New code should use `nss_db_dir()`;
-# `NSS_DIR` is kept only for compatibility with existing imports, and any
-# consumer must call expanduser() itself, or it will look up
-# "~/.pki/nssdb under the current directory".
-NSS_DIR_TEMPLATE = "~/.pki/nssdb"
-NSS_DIR = Path(NSS_DIR_TEMPLATE)
-
 
 def nss_db_dir(home: Path | None = None) -> Path:
     """Default NSS database path (expanded, absolute).

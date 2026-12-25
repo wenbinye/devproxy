@@ -23,13 +23,13 @@ from devproxy.components.base import probe_url
 from devproxy.core.config import Config
 from devproxy.core.paths import Paths
 from devproxy.platform.base import CA_NICKNAME
-from devproxy.platform.base import NSS_DIR
 from devproxy.platform.base import SYSTEM_CA_DEST
 from devproxy.platform.base import SYSTEM_KEYCHAIN
 from devproxy.platform.base import Action
 from devproxy.platform.base import Platform
 from devproxy.platform.base import Status
 from devproxy.platform.base import file_fingerprints
+from devproxy.platform.base import nss_db_dir
 from devproxy.platform.base import pem_fingerprints
 
 CA_NAME = CA_NICKNAME
@@ -247,7 +247,7 @@ class CertComponent:
         # decision in production construction (the three call sites that do
         # not inject nss_dir). Expand only once here, so every consumer inside
         # the component gets an absolute path.
-        self.nss_dir = (Path(nss_dir) if nss_dir else NSS_DIR).expanduser()
+        self.nss_dir = Path(nss_dir).expanduser() if nss_dir else nss_db_dir()
 
     @property
     def ca_path(self) -> Path:

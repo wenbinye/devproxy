@@ -554,7 +554,7 @@ def _spawn_worker(
         payload["health_check"] = declared.health_check
     env = dict(os.environ)
     env[PAYLOAD_ENV] = json.dumps(payload)
-    env["PYTHONPATH"] = _pythonpath()
+    env["PYTHONPATH"] = pythonpath_for_subprocess()
     log_path.parent.mkdir(parents=True, exist_ok=True)
     # Move the previous run's log to .1: repeated restarts do not pile logs
     # into one
@@ -574,7 +574,7 @@ def _spawn_worker(
     )
 
 
-def _pythonpath() -> str:
+def pythonpath_for_subprocess() -> str:
     """Put this package's parent directory on PYTHONPATH -- the background
     process must be able to import devproxy.
 

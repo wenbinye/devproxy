@@ -11,6 +11,7 @@ from rich.text import Text
 from devproxy.cli import _completion
 from devproxy.cli import _shared as s
 from devproxy.cli import app
+from devproxy.cli._completion import SERVICE_LOGS
 from devproxy.cli._shared import EXIT_FAIL
 from devproxy.cli._shared import EXIT_SUDO
 from devproxy.cli._shared import EXIT_USAGE
@@ -20,8 +21,6 @@ from devproxy.gateway.project import ProjectFileError
 from devproxy.gateway.project import find_project_file
 from devproxy.gateway.project import load_project_file
 from devproxy.gateway.sync import route_log_path
-
-_SERVICE_LOGS = ("caddy", "dnsmasq")
 
 
 def _route_log_files() -> list[Path]:
@@ -134,7 +133,7 @@ def _follow_project(names: list[str]) -> None:
 
 def _print_one(service: str) -> None:
     """`logs <name> --list`: show the information for this one target."""
-    if service in _SERVICE_LOGS:
+    if service in SERVICE_LOGS:
         s.console.print(f"Service log: {service} (follow it with devproxy logs {service})")
         return
     known = _known_route_logs()
@@ -147,7 +146,7 @@ def _print_one(service: str) -> None:
         return
     s.err_console.print(
         f"devproxy: there is no log named {service} "
-        f"(choose from: {' / '.join(_SERVICE_LOGS)}, or a route name)"
+        f"(choose from: {' / '.join(SERVICE_LOGS)}, or a route name)"
     )
     if known:
         s.err_console.print(f"   available route logs: {', '.join(known)}")
@@ -181,7 +180,7 @@ def _resolve_editor() -> str:
 
 def _edit_log(service: str) -> None:
     """`logs <name> --edit`: open the log file with $EDITOR."""
-    if service in _SERVICE_LOGS:
+    if service in SERVICE_LOGS:
         s.err_console.print(
             f"devproxy: {service} is a service log rather than a file, so an editor cannot "
             f"open it (use devproxy logs {service} to follow it)"
@@ -192,7 +191,7 @@ def _edit_log(service: str) -> None:
     if service not in known:
         s.err_console.print(
             f"devproxy: there is no log named {service} "
-            f"(choose from: {' / '.join(_SERVICE_LOGS)}, or a route name)"
+            f"(choose from: {' / '.join(SERVICE_LOGS)}, or a route name)"
         )
         if known:
             s.err_console.print(f"   available route logs: {', '.join(known)}")
@@ -223,7 +222,7 @@ def _print_list(project_names: set[str] | None, project_path: Path | None) -> No
     """
     in_project = project_names is not None
     s.console.print("Service logs:")
-    for name in _SERVICE_LOGS:
+    for name in SERVICE_LOGS:
         s.console.print(f"  {name}")
 
     files = _route_log_files()
@@ -328,7 +327,7 @@ def logs(
                 raise typer.Exit(0)
         service = "caddy"
 
-    if service in _SERVICE_LOGS:
+    if service in SERVICE_LOGS:
         try:
             # Read-only command: skip build_context (it loads the config and resolves the
             # storage archive)
@@ -349,7 +348,7 @@ def logs(
         # A usage error exits 2 by global convention, not the runtime-failure 1
         s.err_console.print(
             f"devproxy: unknown service {service} "
-            f"(choose from: {' / '.join(_SERVICE_LOGS)}, or a route name)"
+            f"(choose from: {' / '.join(SERVICE_LOGS)}, or a route name)"
         )
         if known:
             s.err_console.print(f"   available route logs: {', '.join(known)}")
