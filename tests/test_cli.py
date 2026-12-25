@@ -1473,7 +1473,11 @@ def test_trust_orca_is_refused_before_the_guard_in_an_ephemeral_environment(env,
     monkeypatch.setattr("devproxy.cli._shared.CertComponent", OrcaPatchable)
     res = CliRunner().invoke(app, ["trust", "--orca", "--yes"])
     assert res.exit_code == 4, res.output
-    shown = (res.stdout or "") + (res.stderr or "")
+    # The console wraps the message at the terminal width, so a phrase can
+    # be cut in half by a newline ("was left \nunchanged") -- and the runner
+    # widths differ between ubuntu and macos. Flatten the whitespace before
+    # matching phrases.
+    shown = " ".join(((res.stdout or "") + (res.stderr or "")).split())
     assert "permanently rewrite the real launcher" in shown
     assert "--allow-ephemeral-trust" in shown
 
@@ -1515,7 +1519,11 @@ def test_trust_refuses_real_nss_writes_without_privileged_actions(env, monkeypat
     monkeypatch.setattr("devproxy.cli._shared.CertComponent", NssOnlyCert)
     res = CliRunner().invoke(app, ["trust", "--yes"])
     assert res.exit_code == 4, res.output
-    shown = (res.stdout or "") + (res.stderr or "")
+    # The console wraps the message at the terminal width, so a phrase can
+    # be cut in half by a newline ("was left \nunchanged") -- and the runner
+    # widths differ between ubuntu and macos. Flatten the whitespace before
+    # matching phrases.
+    shown = " ".join(((res.stdout or "") + (res.stderr or "")).split())
     assert "NSS DB" in shown
     assert "--allow-ephemeral-trust" in shown
 
@@ -1769,7 +1777,11 @@ def test_trust_orca_explains_a_changed_script(env, monkeypatch):
 
     res = _trust_orca(monkeypatch, Changed)
     assert res.exit_code == 0, res.output
-    shown = (res.stdout or "") + (res.stderr or "")
+    # The console wraps the message at the terminal width, so a phrase can
+    # be cut in half by a newline ("was left \nunchanged") -- and the runner
+    # widths differ between ubuntu and macos. Flatten the whitespace before
+    # matching phrases.
+    shown = " ".join(((res.stdout or "") + (res.stderr or "")).split())
     assert "does not match the expected shape" in shown
     assert "--use-system-trust-store" in shown
     assert "Traceback" not in shown
@@ -1783,7 +1795,11 @@ def test_trust_orca_explains_an_unreadable_launcher(env, monkeypatch):
 
     res = _trust_orca(monkeypatch, Unreadable)
     assert res.exit_code == 0, res.output
-    shown = (res.stdout or "") + (res.stderr or "")
+    # The console wraps the message at the terminal width, so a phrase can
+    # be cut in half by a newline ("was left \nunchanged") -- and the runner
+    # widths differ between ubuntu and macos. Flatten the whitespace before
+    # matching phrases.
+    shown = " ".join(((res.stdout or "") + (res.stderr or "")).split())
     assert "cannot be read" in shown
     assert "--use-system-trust-store" in shown
     assert "Traceback" not in shown
@@ -1798,7 +1814,11 @@ def test_trust_orca_reports_a_write_failure_readably(env, monkeypatch):
 
     res = _trust_orca(monkeypatch, Failing)
     assert res.exit_code == 0, res.output
-    shown = (res.stdout or "") + (res.stderr or "")
+    # The console wraps the message at the terminal width, so a phrase can
+    # be cut in half by a newline ("was left \nunchanged") -- and the runner
+    # widths differ between ubuntu and macos. Flatten the whitespace before
+    # matching phrases.
+    shown = " ".join(((res.stdout or "") + (res.stderr or "")).split())
     assert "could not be patched" in shown
     assert "disk full" in shown
     assert "was left unchanged" in shown
