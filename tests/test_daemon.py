@@ -56,16 +56,37 @@ sock.listen(8)
 time.sleep(300)
 """
 
-# The same, but it leaves on its own ~2s after binding: long enough for
-# `up --daemon` to see the route and the port, short enough that the test
-# watches the supervisor deregister and exit.
-APP_EXIT_AFTER_2S = """
+# The same, but it leaves on its own ~3s after binding: long enough for
+# `up --daemon` to see the route and the port (even on a loaded machine),
+# short enough that the test watches the supervisor deregister and exit.
+APP_EXIT_AFTER_3S = """
 import os, socket, time
 sock = socket.socket()
 sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 sock.bind(('127.0.0.1', int(os.environ['PORT'])))
 sock.listen(8)
-time.sleep(2)
+time.sleep(3)
+"""
+
+# An app that speaks HTTP: /health answers with HEALTH_STATUS.
+APP_HTTP = """
+import os
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+STATUS = int(os.environ.get('HEALTH_STATUS', '200'))
+
+class H(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+    def do_GET(self):
+        body = b'ok' if STATUS == 200 else b'no'
+        self.send_response(STATUS)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, format, *args):
+        pass
+
+HTTPServer(('127.0.0.1', int(os.environ['PORT'])), H).serve_forever()
 """
 
 # Foreground regression: bind, take one probe, print, exit 0. The output must
@@ -279,7 +300,7 @@ def test_app_exit_deregisters_the_route_and_ends_the_supervisor(daemon_env):
     """The app leaves on its own -> the supervisor unregisters the route and
     exits (the foreground semantics, now in a detached process)."""
     try:
-        res = _up_daemon("web", APP_EXIT_AFTER_2S)
+        res = _up_daemon("web", APP_EXIT_AFTER_3S)
         assert res.exit_code == 0, res.output
         route = daemon_env.route("web")
         assert route is not None, "the route was registered while the app was alive"
@@ -389,6 +410,39 @@ def test_foreground_up_is_unchanged(daemon_env, capfd):
             "the foreground output must not be captured in a log file"
         )
         assert not daemon_env.supervisor_log("web").exists()
+    finally:
+        _cleanup(daemon_env)
+
+
+def test_up_daemon_with_a_health_check(daemon_env):
+    """The health check travels with the request: the supervisor waits for the
+    2xx answer, and up confirms it before returning."""
+    try:
+        res = _up_daemon("web", APP_HTTP, "--health-check", "/health")
+        assert res.exit_code == 0, res.output
+        route = daemon_env.route("web")
+        assert route is not None
+        assert pid_is_running(route["sup_pid"])
+    finally:
+        _cleanup(daemon_env)
+
+
+def test_up_daemon_fails_when_the_health_check_never_passes(daemon_env, monkeypatch):
+    """The app listens but answers 503: the supervisor gives up on its own
+    ready timeout, and up reports the cause."""
+    monkeypatch.setenv("HEALTH_STATUS", "503")
+    try:
+        res = _up_daemon(
+            "web",
+            APP_HTTP,
+            "--health-check",
+            "/health",
+            "--ready-timeout",
+            "2",
+        )
+        assert res.exit_code == 1, res.output
+        assert "health check" in res.output, res.output
+        assert daemon_env.route("web") is None, "a failed health check must not register a route"
     finally:
         _cleanup(daemon_env)
 
@@ -555,6 +609,39 @@ def test_wait_supervisor_ready_fails_when_the_port_stays_silent(tmp_path, monkey
         assert "does not answer" in reason
     finally:
         stop_process_group(proc, proc.pid)
+
+
+def test_port_answers_uses_the_health_check_when_one_is_declared():
+    """The readiness definition is the runner's: the port answers, and (when a
+    check is declared) the app answers it 2xx."""
+    status = {"code": 200}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b"ok"
+            self.send_response(status["code"])
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    try:
+        assert sup._port_answers(port, "/health") == (True, "")
+        status["code"] = 503
+        ok, reason = sup._port_answers(port, "/health")
+        assert ok is False
+        assert "503" in reason
+        # Without a check the TCP answer is enough.
+        assert sup._port_answers(port, None) == (True, "")
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_route_serializes_the_supervisor_pid():
