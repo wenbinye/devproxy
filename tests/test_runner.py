@@ -821,7 +821,7 @@ def test_run_kills_grandchildren_after_leader_already_exited(paths, tmp_path):
 
 
 def test_deregister_does_not_remove_route_replaced_by_new_up(paths):
-    import threading  # noqa: F401
+    import threading
 
     paths.ensure_files()
     cfg = Config(storage=str(paths.data_dir))

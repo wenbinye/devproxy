@@ -19,7 +19,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     protocol_version = "HTTP/1.1"
 
-    def do_GET(self):  # noqa: N802 - the name is fixed by BaseHTTPRequestHandler
+    def do_GET(self):
         status = 200
         if "?" in self.path:
             query = self.path.split("?", 1)[1]
@@ -34,7 +34,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, format, *args):  # noqa: A002 - the base class fixes this name
+    def log_message(self, format, *args):
         pass
 
 
@@ -145,7 +145,7 @@ class _HugeBodyHandler(BaseHTTPRequestHandler):
 
     protocol_version = "HTTP/1.1"
 
-    def do_GET(self):  # noqa: N802 - the name is fixed by BaseHTTPRequestHandler
+    def do_GET(self):
         declared = 8 * 1024 * 1024
         self.send_response(200)
         self.send_header("Content-Type", "application/octet-stream")
@@ -157,7 +157,7 @@ class _HugeBodyHandler(BaseHTTPRequestHandler):
             pass  # the probe closed early -- exactly the behavior under test
         self.connection.close()
 
-    def log_message(self, format, *args):  # noqa: A002 - the base class fixes this name
+    def log_message(self, format, *args):
         pass
 
 

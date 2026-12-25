@@ -584,7 +584,7 @@ def _pick_port() -> int | None:
     import socket
 
     for _ in range(20):
-        port = random.randint(18000, 28000)  # noqa: S311 -- a test port, not a secret
+        port = random.randint(18000, 28000)
         with socket.socket() as probe:
             try:
                 probe.bind(("127.0.0.1", port))
@@ -645,7 +645,7 @@ def _pick_port() -> int | None:
     import socket
 
     for _ in range(20):
-        port = random.randint(18000, 28000)  # noqa: S311 -- a test port, not a secret
+        port = random.randint(18000, 28000)
         with socket.socket() as probe:
             try:
                 probe.bind(("127.0.0.1", port))

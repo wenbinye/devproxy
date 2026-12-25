@@ -55,7 +55,7 @@ def test_writer_survives_disk_error(tmp_path):
     """A failed write (disk full) must not raise -- drop the content, but never take down the child process."""
 
     class _Full:
-        def write(self, data):  # noqa: D102
+        def write(self, data):
             raise OSError(28, "No space left on device")
 
         def flush(self):
