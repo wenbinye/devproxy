@@ -33,7 +33,7 @@ def _pid_cell(route: Route) -> str:
 def _mode_cell(route: Route) -> str:
     """The mode, with a [daemon] badge on routes that have a detached
     supervisor: "who do I signal?" has a different answer for those."""
-    if route.sup_pid is None:
+    if route.supervisor_pid is None:
         return escape(route.mode)
     return escape(f"{route.mode} [daemon]")
 

@@ -6,7 +6,7 @@
   加一个假的 Admin API server（is_alive 为真）撑起**真实的** build_context，
   于是 `up --daemon` 会拉起真实的监督进程、真实的子进程，走真实的路由表
   事务。断言落在进程、路由表与日志文件本身。
-- **单元**：wait_supervisor_ready 的各个分支、sup_pid 的序列化兼容、
+- **单元**：wait_supervisor_ready 的各个分支、supervisor_pid 的序列化兼容、
   down / prune / reclaim 的信号顺序。
 
 "真进程"是这里的关键：daemon 语义的一半（监督进程活着、子进程活着、
@@ -20,7 +20,6 @@ import socket
 import subprocess
 import sys
 import threading
-import time
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler
 from http.server import ThreadingHTTPServer
@@ -32,7 +31,7 @@ from typer.testing import CliRunner
 from devproxy.cli import app
 from devproxy.core.config import Config
 from devproxy.core.paths import Paths
-from devproxy.daemon import supervisor as sup
+from devproxy.daemon import supervisor
 from devproxy.gateway.routes import Route
 from devproxy.gateway.routes import load_table
 from devproxy.gateway.runner import UpRunner
@@ -256,15 +255,15 @@ def test_up_daemon_returns_after_route_and_port_are_ready(daemon_env):
 
         route = daemon_env.route("web")
         assert route is not None, "the route must be registered"
-        assert route["sup_pid"], "the supervisor pid must be in the route table"
-        assert route["sup_proc_start"], "the supervisor's identity must be recorded too"
+        assert route["supervisor_pid"], "the supervisor pid must be in the route table"
+        assert route["supervisor_process_start"], "the supervisor's identity must be recorded too"
         assert route["pid"], "the app's pid must be in the route table"
         assert route["mode"] == "up"
 
         # The supervisor and the app are two separate processes, both alive.
-        assert pid_is_running(route["sup_pid"])
+        assert pid_is_running(route["supervisor_pid"])
         assert pid_is_running(route["pid"])
-        assert route["sup_pid"] != route["pid"]
+        assert route["supervisor_pid"] != route["pid"]
         assert reachable(route["port"])
 
         # The supervisor's own log exists; the app's output went to the route log.
@@ -284,12 +283,12 @@ def test_down_stops_the_supervisor_and_the_app(daemon_env):
         assert _up_daemon("web", APP_HOLD_PORT).exit_code == 0
         route = daemon_env.route("web")
         assert route is not None
-        sup_pid, app_pid = route["sup_pid"], route["pid"]
+        supervisor_pid, app_pid = route["supervisor_pid"], route["pid"]
 
         res = _down("web")
         assert res.exit_code == 0, res.output
 
-        assert wait_until(lambda: not pid_is_running(sup_pid)), "the supervisor must exit"
+        assert wait_until(lambda: not pid_is_running(supervisor_pid)), "the supervisor must exit"
         assert wait_until(lambda: not pid_is_running(app_pid)), "the app must exit"
         assert wait_until(lambda: daemon_env.route("web") is None), "the route must be gone"
     finally:
@@ -304,12 +303,14 @@ def test_app_exit_deregisters_the_route_and_ends_the_supervisor(daemon_env):
         assert res.exit_code == 0, res.output
         route = daemon_env.route("web")
         assert route is not None, "the route was registered while the app was alive"
-        sup_pid = route["sup_pid"]
+        supervisor_pid = route["supervisor_pid"]
 
         assert wait_until(lambda: daemon_env.route("web") is None, timeout=30), (
             "the supervisor must unregister the route when the app exits"
         )
-        assert wait_until(lambda: not pid_is_running(sup_pid)), "the supervisor must exit too"
+        assert wait_until(lambda: not pid_is_running(supervisor_pid)), (
+            "the supervisor must exit too"
+        )
     finally:
         _cleanup(daemon_env)
 
@@ -321,7 +322,7 @@ def test_killed_supervisor_leaves_the_app_running_and_the_route_orphaned(daemon_
         assert _up_daemon("web", APP_HOLD_PORT).exit_code == 0
         route = daemon_env.route("web")
         assert route is not None
-        old_sup, old_app, old_port = route["sup_pid"], route["pid"], route["port"]
+        old_sup, old_app, old_port = route["supervisor_pid"], route["pid"], route["port"]
 
         os.kill(old_sup, signal.SIGKILL)
         assert wait_until(lambda: not pid_is_running(old_sup)), "the supervisor must be gone"
@@ -338,8 +339,8 @@ def test_killed_supervisor_leaves_the_app_running_and_the_route_orphaned(daemon_
         assert wait_until(lambda: not pid_is_running(old_app)), "the orphan must be reclaimed"
         new_route = daemon_env.route("web")
         assert new_route is not None
-        assert new_route["sup_pid"] != old_sup
-        assert pid_is_running(new_route["sup_pid"])
+        assert new_route["supervisor_pid"] != old_sup
+        assert pid_is_running(new_route["supervisor_pid"])
     finally:
         _cleanup(daemon_env)
 
@@ -350,10 +351,10 @@ def test_down_clears_an_orphaned_daemon(daemon_env):
         assert _up_daemon("web", APP_HOLD_PORT).exit_code == 0
         route = daemon_env.route("web")
         assert route is not None
-        sup_pid, app_pid = route["sup_pid"], route["pid"]
+        supervisor_pid, app_pid = route["supervisor_pid"], route["pid"]
 
-        os.kill(sup_pid, signal.SIGKILL)
-        assert wait_until(lambda: not pid_is_running(sup_pid))
+        os.kill(supervisor_pid, signal.SIGKILL)
+        assert wait_until(lambda: not pid_is_running(supervisor_pid))
 
         res = _down("web")
         assert res.exit_code == 0, res.output
@@ -422,7 +423,7 @@ def test_up_daemon_with_a_health_check(daemon_env):
         assert res.exit_code == 0, res.output
         route = daemon_env.route("web")
         assert route is not None
-        assert pid_is_running(route["sup_pid"])
+        assert pid_is_running(route["supervisor_pid"])
     finally:
         _cleanup(daemon_env)
 
@@ -520,7 +521,7 @@ def test_wait_supervisor_ready_times_out_when_no_route_appears(tmp_path):
     store, _ = _store(tmp_path)
     proc = _sleeper()
     try:
-        route, reason = sup.wait_supervisor_ready(store, "web", proc, timeout=0.5)
+        route, reason = supervisor.wait_supervisor_ready(store, "web", proc, timeout=0.5)
         assert route is None
         assert "timed out" in reason
     finally:
@@ -539,13 +540,13 @@ def test_wait_supervisor_ready_ignores_a_route_of_another_supervisor(tmp_path):
                 port=42133,
                 mode="up",
                 upstream="127.0.0.1:42133",
-                sup_pid=999_999,
+                supervisor_pid=999_999,
             )
         )
     )
     proc = _sleeper()
     try:
-        route, reason = sup.wait_supervisor_ready(store, "web", proc, timeout=0.5)
+        route, reason = supervisor.wait_supervisor_ready(store, "web", proc, timeout=0.5)
         assert route is None
         assert "timed out" in reason
     finally:
@@ -556,7 +557,7 @@ def test_wait_supervisor_ready_reports_a_supervisor_that_exited(tmp_path):
     store, _ = _store(tmp_path)
     proc = subprocess.Popen([sys.executable, "-c", "import sys; sys.exit(7)"])
     proc.wait()
-    route, reason = sup.wait_supervisor_ready(store, "web", proc, timeout=5)
+    route, reason = supervisor.wait_supervisor_ready(store, "web", proc, timeout=5)
     assert route is None
     assert "exited" in reason and "7" in reason
 
@@ -577,11 +578,11 @@ def test_wait_supervisor_ready_succeeds_when_route_and_port_are_ready(tmp_path):
                     port=port,
                     mode="up",
                     upstream=f"127.0.0.1:{port}",
-                    sup_pid=proc.pid,
+                    supervisor_pid=proc.pid,
                 )
             )
         )
-        route, reason = sup.wait_supervisor_ready(store, "web", proc, timeout=5)
+        route, reason = supervisor.wait_supervisor_ready(store, "web", proc, timeout=5)
         assert route is not None and reason == ""
         assert route.port == port
     finally:
@@ -593,7 +594,7 @@ def test_wait_supervisor_ready_fails_when_the_port_stays_silent(tmp_path, monkey
     """The route is registered but the port does not answer: the app died
     right after becoming ready -- report it instead of waiting out the
     timeout."""
-    monkeypatch.setattr(sup, "PORT_GRACE", 0.4)
+    monkeypatch.setattr(supervisor, "PORT_GRACE", 0.4)
     store, _ = _store(tmp_path)
     proc = _sleeper()
     try:
@@ -605,11 +606,11 @@ def test_wait_supervisor_ready_fails_when_the_port_stays_silent(tmp_path, monkey
                     port=42133,
                     mode="up",
                     upstream="127.0.0.1:42133",
-                    sup_pid=proc.pid,
+                    supervisor_pid=proc.pid,
                 )
             )
         )
-        route, reason = sup.wait_supervisor_ready(store, "web", proc, timeout=30)
+        route, reason = supervisor.wait_supervisor_ready(store, "web", proc, timeout=30)
         assert route is None
         assert "does not answer" in reason
     finally:
@@ -637,13 +638,13 @@ def test_port_answers_uses_the_health_check_when_one_is_declared():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     port = server.server_address[1]
     try:
-        assert sup._port_answers(port, "/health") == (True, "")
+        assert supervisor._port_answers(port, "/health") == (True, "")
         status["code"] = 503
-        ok, reason = sup._port_answers(port, "/health")
+        ok, reason = supervisor._port_answers(port, "/health")
         assert ok is False
         assert "503" in reason
         # Without a check the TCP answer is enough.
-        assert sup._port_answers(port, None) == (True, "")
+        assert supervisor._port_answers(port, None) == (True, "")
     finally:
         server.shutdown()
         server.server_close()
@@ -658,23 +659,23 @@ def test_route_serializes_the_supervisor_pid():
         upstream="127.0.0.1:8080",
         pid=100,
         proc_start="11",
-        sup_pid=200,
-        sup_proc_start="22",
+        supervisor_pid=200,
+        supervisor_process_start="22",
     )
     restored = Route.from_dict(json.loads(json.dumps(route.to_dict())))
-    assert restored.sup_pid == 200
-    assert restored.sup_proc_start == "22"
+    assert restored.supervisor_pid == 200
+    assert restored.supervisor_process_start == "22"
 
 
 def test_a_route_without_a_supervisor_has_no_supervisor_keys():
     route = Route(name="web", domain="web.test", port=8080, mode="up", upstream="127.0.0.1:8080")
     data = route.to_dict()
-    assert "sup_pid" not in data
-    assert "sup_proc_start" not in data
+    assert "supervisor_pid" not in data
+    assert "supervisor_process_start" not in data
 
 
-def test_an_old_routes_file_without_sup_keys_is_readable(tmp_path):
-    """Route tables written before the daemon mode have no sup_pid key."""
+def test_an_old_routes_file_without_supervisor_keys_is_readable(tmp_path):
+    """Route tables written before the daemon mode have no supervisor_pid key."""
     path = tmp_path / "routes.json"
     path.write_text(
         json.dumps(
@@ -697,8 +698,59 @@ def test_an_old_routes_file_without_sup_keys_is_readable(tmp_path):
         encoding="utf-8",
     )
     table = load_table(path)
-    assert table.routes[0].sup_pid is None
-    assert table.routes[0].sup_proc_start is None
+    assert table.routes[0].supervisor_pid is None
+    assert table.routes[0].supervisor_process_start is None
+
+
+def test_a_route_table_with_the_old_supervisor_keys_still_loads(tmp_path):
+    """A route table written before the rename carries "sup_pid" /
+    "sup_proc_start". Both spellings must load: dropping the old keys would
+    orphan the route's supervisor -- down would stop only the app group and
+    leave the supervisor running with nothing pointing at it."""
+    path = tmp_path / "routes.json"
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "domain_suffix": "test",
+                "routes": [
+                    {
+                        "name": "web",
+                        "domain": "web.test",
+                        "port": 8080,
+                        "mode": "up",
+                        "upstream": "127.0.0.1:8080",
+                        "pid": 100,
+                        "proc_start": "11",
+                        "sup_pid": 200,
+                        "sup_proc_start": "22",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    table = load_table(path)
+    assert table.routes[0].supervisor_pid == 200
+    assert table.routes[0].supervisor_process_start == "22"
+
+
+def test_only_the_spelled_out_supervisor_keys_are_written():
+    """The old keys are read, never written again."""
+    route = Route(
+        name="web",
+        domain="web.test",
+        port=8080,
+        mode="up",
+        upstream="127.0.0.1:8080",
+        supervisor_pid=200,
+        supervisor_process_start="22",
+    )
+    data = route.to_dict()
+    assert data["supervisor_pid"] == 200
+    assert data["supervisor_process_start"] == "22"
+    assert "sup_pid" not in data
+    assert "sup_proc_start" not in data
 
 
 @pytest.fixture
@@ -735,8 +787,8 @@ def test_down_signals_the_supervisor_before_the_app_group(cli_store, monkeypatch
                 upstream="127.0.0.1:42133",
                 pid=4242,
                 proc_start="111",
-                sup_pid=4243,
-                sup_proc_start="222",
+                supervisor_pid=4243,
+                supervisor_process_start="222",
             )
         )
     )
@@ -755,7 +807,7 @@ def test_ls_marks_daemon_routes(cli_store):
                 port=42133,
                 mode="up",
                 upstream="127.0.0.1:42133",
-                sup_pid=4243,
+                supervisor_pid=4243,
             )
         )
     )
@@ -792,8 +844,8 @@ def test_reclaim_stops_the_supervisor_before_the_app_group(tmp_path, monkeypatch
                 upstream="127.0.0.1:42133",
                 pid=4242,
                 proc_start="111",
-                sup_pid=4243,
-                sup_proc_start="222",
+                supervisor_pid=4243,
+                supervisor_process_start="222",
             )
         )
     )
@@ -820,8 +872,8 @@ def test_prune_routes_stops_the_supervisor_before_the_app_group(tmp_path, monkey
         upstream="127.0.0.1:42133",
         pid=4242,
         proc_start="111",
-        sup_pid=4243,
-        sup_proc_start="222",
+        supervisor_pid=4243,
+        supervisor_process_start="222",
     )
     store.mutate(lambda t: t.upsert(route))
     sync.prune_routes(store, [route])

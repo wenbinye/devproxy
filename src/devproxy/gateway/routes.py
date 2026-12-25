@@ -29,6 +29,30 @@ HOSTNAME_RE = re.compile(r"\A[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*
 HOSTPORT_RE = re.compile(r"\A[a-z0-9.-]+:\d{1,5}\Z")
 MAX_HOSTNAME_LEN = 253
 
+# The supervisor fields were spelled out in 2026-12 ("sup_pid" ->
+# "supervisor_pid"); a route table written before that still carries the old
+# keys. Both are read, only the new ones are written -- see Route.from_dict.
+_SUPERVISOR_PID_KEYS = ("supervisor_pid", "sup_pid")
+_SUPERVISOR_PROCESS_START_KEYS = ("supervisor_process_start", "sup_proc_start")
+
+
+def _read_int(d: dict, keys: tuple[str, ...]) -> int | None:
+    """The value of the first of `keys` present in d, as an int."""
+    for key in keys:
+        value = d.get(key)
+        if value is not None:
+            return int(value)
+    return None
+
+
+def _read_str(d: dict, keys: tuple[str, ...]) -> str | None:
+    """The value of the first of `keys` present in d, as a string."""
+    for key in keys:
+        value = d.get(key)
+        if value is not None:
+            return str(value)
+    return None
+
 
 @dataclass
 class Route:
@@ -52,11 +76,11 @@ class Route:
     # process group would leave the supervisor behind. None = the route has
     # no separate supervisor (foreground up, sync worker): the app group is
     # the thing to signal.
-    sup_pid: int | None = None
-    # Process start time of sup_pid -- the same pid-reuse guard as
+    supervisor_pid: int | None = None
+    # Process start time of supervisor_pid -- the same pid-reuse guard as
     # proc_start: the supervisor's pid alone cannot prove that the process
     # is still the one we started.
-    sup_proc_start: str | None = None
+    supervisor_process_start: str | None = None
     created_at: str = ""
     # Declaration source: the **absolute path** of the project-level config
     # file (devproxy.toml). None = a route created manually with
@@ -83,10 +107,10 @@ class Route:
             d["pid"] = self.pid
         if self.proc_start is not None:
             d["proc_start"] = self.proc_start
-        if self.sup_pid is not None:
-            d["sup_pid"] = self.sup_pid
-        if self.sup_proc_start is not None:
-            d["sup_proc_start"] = self.sup_proc_start
+        if self.supervisor_pid is not None:
+            d["supervisor_pid"] = self.supervisor_pid
+        if self.supervisor_process_start is not None:
+            d["supervisor_process_start"] = self.supervisor_process_start
         if self.created_at:
             d["created_at"] = self.created_at
         if self.source is not None:
@@ -106,10 +130,13 @@ class Route:
             command=list(d["command"]) if d.get("command") is not None else None,
             pid=int(d["pid"]) if d.get("pid") is not None else None,
             proc_start=d.get("proc_start"),
-            # An old route table has no sup_pid / sup_proc_start keys: a
-            # route without a supervisor reads as "no supervisor" (None).
-            sup_pid=int(d["sup_pid"]) if d.get("sup_pid") is not None else None,
-            sup_proc_start=d.get("sup_proc_start"),
+            # A route table written before the supervisor fields were renamed
+            # carries the old keys; both spellings are read, only the new ones
+            # are written. Dropping the old keys would orphan the route's
+            # supervisor: down would stop only the app group and leave the
+            # supervisor running with nothing pointing at it.
+            supervisor_pid=_read_int(d, _SUPERVISOR_PID_KEYS),
+            supervisor_process_start=_read_str(d, _SUPERVISOR_PROCESS_START_KEYS),
             created_at=d.get("created_at", ""),
             source=d.get("source"),
             env=dict(d.get("env") or {}),

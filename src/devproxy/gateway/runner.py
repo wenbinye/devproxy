@@ -114,10 +114,10 @@ class UpRequest:
     # the app's lifecycle (child group, log pump, deregistration) -- instead
     # of only the app group. None = the caller supervises in-process
     # (foreground up, sync worker): there is no separate process to signal.
-    sup_pid: int | None = None
-    # Process start time of sup_pid, captured when the supervisor declares
+    supervisor_pid: int | None = None
+    # Process start time of supervisor_pid, captured when the supervisor declares
     # itself; recorded for the same pid-reuse guard as Route.proc_start.
-    sup_proc_start: str | None = None
+    supervisor_process_start: str | None = None
 
 
 def _start_log_pump(stream, path: Path) -> None:
@@ -637,13 +637,13 @@ class UpRunner:
         if not removed:
             return
         old = removed[0]
-        if old.sup_pid:
+        if old.supervisor_pid:
             # Daemon route: the supervisor owns the app's lifecycle -- its own
             # signal handler stops the app group and deregisters the route.
             # Stopping the supervisor first is the graceful path; when it is
             # already gone (kill -9 orphan) this is a no-op and the app-group
             # kill below does the work.
-            kill_pid_group(old.sup_pid, old.sup_proc_start)
+            kill_pid_group(old.supervisor_pid, old.supervisor_process_start)
         if old.pid:
             kill_pid_group(old.pid, old.proc_start)
 
@@ -770,8 +770,8 @@ class UpRunner:
             command=list(req.cmd),
             pid=proc.pid,
             proc_start=child.start,
-            sup_pid=req.sup_pid,
-            sup_proc_start=req.sup_proc_start,
+            supervisor_pid=req.supervisor_pid,
+            supervisor_process_start=req.supervisor_process_start,
             created_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             source=req.source,
             # What the app was actually started with -- the sibling ports it

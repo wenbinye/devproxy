@@ -89,28 +89,28 @@ def supervisor_log_path(paths: Paths, name: str) -> Path:
     return paths.state_dir / "supervisors" / f"{name}.log"
 
 
-def spawn_supervisor(req: UpRequest, sup_log: Path) -> subprocess.Popen:
+def spawn_supervisor(req: UpRequest, supervisor_log: Path) -> subprocess.Popen:
     """Start the detached supervisor for this request. Returns its process.
 
     Own session (start_new_session=True): the terminal's Ctrl-C and hangup
     stay with the `up` command; the supervisor keeps running after it
-    returns. Its stdio goes into sup_log -- the app's output is piped into
-    the route log by the supervisor itself.
+    returns. Its stdio goes into the supervisor log -- the app's output is
+    piped into the route log by the supervisor itself.
     """
     env = dict(os.environ)
     env[PAYLOAD_ENV] = dump_payload(req)
     # Same reason as the sync worker: when running straight from the source
     # tree the fresh interpreter must find the package.
     env["PYTHONPATH"] = pythonpath_for_subprocess()
-    sup_log.parent.mkdir(parents=True, exist_ok=True)
+    supervisor_log.parent.mkdir(parents=True, exist_ok=True)
     # Both logs are rotated before start (not truncated): a restart keeps the
     # previous run's tail, and an oversized one moves to .1 -- same rule as
     # the sync worker's app log.
-    rotate_at_start(sup_log)
+    rotate_at_start(supervisor_log)
     if req.log_path is not None:
         req.log_path.parent.mkdir(parents=True, exist_ok=True)
         rotate_at_start(req.log_path)
-    with open(sup_log, "ab") as handle:
+    with open(supervisor_log, "ab") as handle:
         # The handle is dup2'd into the child at spawn time; closing the
         # parent's copy right after is the point of the with-block.
         return subprocess.Popen(
@@ -123,14 +123,14 @@ def spawn_supervisor(req: UpRequest, sup_log: Path) -> subprocess.Popen:
         )
 
 
-def _route_of_supervisor(store, name: str, sup_pid: int) -> Route | None:
+def _route_of_supervisor(store, name: str, supervisor_pid: int) -> Route | None:
     """The route if it belongs to THIS supervisor. A same-named route left
     over from an earlier run (not yet reclaimed) must not satisfy the wait."""
     try:
         route = store.get(name)
     except RouteTableError:
         return None
-    if route is None or route.sup_pid != sup_pid:
+    if route is None or route.supervisor_pid != supervisor_pid:
         return None
     return route
 
@@ -202,8 +202,8 @@ def main() -> int:
     # This process IS the supervisor: record its identity in the request so
     # the route table carries it, and down / prune / a later up can stop
     # this process first instead of only the app group.
-    req.sup_pid = os.getpid()
-    req.sup_proc_start = proc_start_time(os.getpid())
+    req.supervisor_pid = os.getpid()
+    req.supervisor_process_start = proc_start_time(os.getpid())
 
     try:
         # cli._context is imported here, not at module top: the CLI package

@@ -214,7 +214,7 @@ def _up_daemon(
     answers.
     """
     app_log = route_log_path(paths, name)
-    sup_log = supervisor_log_path(paths, name)
+    supervisor_log = supervisor_log_path(paths, name)
     request = UpRequest(
         name=name,
         cmd=cmd,
@@ -229,7 +229,7 @@ def _up_daemon(
     proc: subprocess.Popen | None = None
     try:
         try:
-            proc = spawn_supervisor(request, sup_log)
+            proc = spawn_supervisor(request, supervisor_log)
         except OSError as e:
             s.fail(f"cannot start the supervisor process: {e}")
         # The supervisor enforces the ready timeout itself; the margin covers its
@@ -254,13 +254,13 @@ def _up_daemon(
                 pass
         raise typer.Exit(130) from None
     if route is None:
-        _fail_daemon_start(reason, proc, sup_log, app_log)
+        _fail_daemon_start(reason, proc, supervisor_log, app_log)
     s.console.print(f"✅ https://{route.domain}  (port {route.port})")
     s._print_trust_hint_if_needed(paths, config)
     s.console.print(f"Logs: devproxy logs {name}")
 
 
-def _fail_daemon_start(reason: str, proc, sup_log: Path, app_log: Path) -> NoReturn:
+def _fail_daemon_start(reason: str, proc, supervisor_log: Path, app_log: Path) -> NoReturn:
     """Report a failed daemon start and exit.
 
     The exit code follows the supervisor's own: it exits 3 for an unmet
@@ -269,7 +269,7 @@ def _fail_daemon_start(reason: str, proc, sup_log: Path, app_log: Path) -> NoRet
     """
     tail = ""
     try:
-        lines = sup_log.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = supervisor_log.read_text(encoding="utf-8", errors="replace").splitlines()
         while lines and not lines[-1].strip():
             lines.pop()
         tail = lines[-1].strip() if lines else ""
@@ -278,6 +278,6 @@ def _fail_daemon_start(reason: str, proc, sup_log: Path, app_log: Path) -> NoRet
     code = EXIT_PRECONDITION if proc.poll() == 3 else EXIT_FAIL
     detail = f"\n   supervisor said: {tail}" if tail else ""
     s.fail(
-        f"{reason}\n   supervisor log: {sup_log}\n   app log: {app_log}{detail}",
+        f"{reason}\n   supervisor log: {supervisor_log}\n   app log: {app_log}{detail}",
         code,
     )
