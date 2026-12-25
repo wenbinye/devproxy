@@ -131,8 +131,16 @@ def build_sync_plan(project: ProjectFile, existing: list[Route], prune: bool = F
     This reads the process table to determine whether up-mode apps are still alive
     (calling it a "pure function" is outdated: a dead app with a leftover
     route record is the most common bad state, and it must be detected here).
+
+    **A route registered by another project is not this project's route.**
+    The route table is machine-wide, so a name registered from a different
+    devproxy.toml is a *different* app that happens to share the name. It
+    must never be borrowed: "already up to date" would claim this project
+    owns an app it cannot see, cannot stop, and whose domain another
+    project's file points at.
     """
     plan = SyncPlan()
+    source = str(project.path)
     by_name = {r.name: r for r in existing}
     for declared in project.routes:
         current = by_name.get(declared.name)
@@ -141,6 +149,18 @@ def build_sync_plan(project: ProjectFile, existing: list[Route], prune: bool = F
                 plan.create_up.append(declared)
             else:
                 plan.create_expose.append(declared)
+            continue
+        if current.source is not None and current.source != source:
+            # Same name, different owner: this project's declaration wants
+            # the name for itself. Report the clash instead of silently
+            # adopting (or worse, skipping) the other project's route.
+            plan.conflict.append(
+                (
+                    declared,
+                    current,
+                    f"the name is already registered by another project ({current.source})",
+                )
+            )
             continue
         reason = conflict_reason(current, declared)
         if reason is None:
@@ -295,6 +315,14 @@ def execute_sync_plan(
             )
         )
     for declared, current, reason in plan.conflict:
+        if current.source is not None and current.source != str(project.path):
+            hint = (
+                f"run devproxy down {declared.name} (this removes the other project's "
+                "route and stops its app), then devproxy up again -- or rename the route "
+                "in this file"
+            )
+        else:
+            hint = f"run devproxy down {declared.name} and then devproxy up again"
         record(
             SyncOutcome(
                 declared.name,
@@ -302,7 +330,7 @@ def execute_sync_plan(
                 f"{reason}; current: {_describe(current)}",
                 domain=current.domain,
                 port=current.port,
-                hint=f"run devproxy down {declared.name} and then devproxy up again",
+                hint=hint,
             )
         )
 

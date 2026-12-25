@@ -12,6 +12,7 @@ import pytest
 import devproxy
 from devproxy.core.config import Config
 from devproxy.gateway.caddy import CaddyAdmin
+from devproxy.gateway.portowner import PortOwner
 from devproxy.gateway.routes import Route
 from devproxy.gateway.runner import PreconditionError
 from devproxy.gateway.runner import UpError
@@ -178,6 +179,46 @@ def test_run_caddy_not_running_raises_precondition(paths):
 def test_run_rejects_occupied_explicit_port(paths):
     paths.ensure_files()
     runner = _runner(paths)
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen(1)
+    port = s.getsockname()[1]
+    try:
+        with pytest.raises(UpError) as cm:
+            runner.run("codeup", [sys.executable, "-c", "pass"], port=port)
+        assert "already in use" in str(cm.value)
+    finally:
+        s.close()
+
+
+def test_run_names_the_process_holding_the_port(paths, monkeypatch):
+    """端口占用报错必须点名占用者（pid + 命令行）——否则用户只能自己去跑 ss 查。"""
+    paths.ensure_files()
+    runner = _runner(paths)
+    monkeypatch.setattr(
+        "devproxy.gateway.runner.port_owner",
+        lambda port: PortOwner(pid=4242, command="uvicorn wcode.main:app"),
+    )
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen(1)
+    port = s.getsockname()[1]
+    try:
+        with pytest.raises(UpError) as cm:
+            runner.run("codeup", [sys.executable, "-c", "pass"], port=port)
+        message = str(cm.value)
+        assert "already in use" in message
+        assert "4242" in message, "the holder's pid must be named"
+        assert "uvicorn wcode.main:app" in message, "the holder's command must be named"
+    finally:
+        s.close()
+
+
+def test_run_occupied_port_message_survives_an_unknown_holder(paths, monkeypatch):
+    """查不到占用者时，报错退回最简形式（不能因此失败）。"""
+    paths.ensure_files()
+    runner = _runner(paths)
+    monkeypatch.setattr("devproxy.gateway.runner.port_owner", lambda port: None)
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
     s.listen(1)

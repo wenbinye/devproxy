@@ -68,6 +68,41 @@ User-visible changes to devproxy. The format follows
   (`proc_start`) the rest of the tool uses. `expose` routes have no managed process, so
   their cell is `-`.
 
+- **`devproxy ls` names the process holding a wanted port.** The route table records what
+  devproxy registered; the OS knows who is actually listening. When a port this project
+  declares (or has registered) is held by a process outside this project's app tree, `ls`
+  now prints the port, the route that wanted it, and the holder's pid and command line --
+  plus which project registered the holder when it is another project's app:
+
+  ```
+  (no routes)
+
+  Ports wanted by this project but held by another process (starting the route will fail):
+  ┌───────┬───────────┬─────────┬────────────────────────┬───────────────────────┐
+  │ PORT  │ WANTED BY │ PID     │ HOLDER                 │ OWNER                 │
+  │ 18180 │ my-probe  │ 2725303 │ uvicorn wcode.main:app │ project: /other/devproxy.toml │
+  └───────┴───────────┴─────────┴────────────────────────┴───────────────────────┘
+  ```
+
+  That is the answer to "who took my port?" -- a bare `port N is already in use` never
+  gave it, and the route table alone cannot: a port held by a hand-started process is not
+  in the table at all. The lookup is best effort and read-only (Linux reads `/proc`, macOS
+  uses `lsof`); when the holder cannot be identified, nothing is reported rather than a
+  wrong answer.
+
+- **A "port is already in use" error names the holder**: `devproxy up --port 18180` now
+  fails with `port 18180 is already in use (held by pid 4242: uvicorn wcode.main:app)`
+  instead of a bare port number, so the reader does not have to go looking with `ss`.
+
+- **`devproxy ls --all` (`-a`) lists every route on the machine.** Inside a project `ls`
+  shows only the routes registered from that `devproxy.toml` (the same `source` rule `down`
+  and `prune` apply) and summarizes the rest as `N other route(s) ... hidden`; `--all`
+  lifts that filter and lists everything. Because the table then mixes projects, it gains
+  a `PROJECT` column saying which `devproxy.toml` registered each route (`(manual)` for
+  routes started with `devproxy up`) -- without it the list cannot be read, since two
+  projects may well declare the same route name. The home directory is shortened to `~` to
+  keep the column narrow. `ps` takes the same flag.
+
 ### Changed
 
 - **`devproxy ls` no longer prints the `UPSTREAM` column**: it always reads
@@ -80,6 +115,14 @@ User-visible changes to devproxy. The format follows
   manual `up` routes are not misattributed. Routes that do not belong to the project are
   summarized below the table (`N other route(s) ... hidden`) instead of vanishing silently;
   outside a project every route is still listed.
+
+- **Project-mode `devproxy up` no longer borrows a route name registered by another
+  project.** `up` matched existing routes by name alone, so a same-named route owned by a
+  different `devproxy.toml` was reported as `skipped -- already up to date (port N)` --
+  while `ls` / `down` (source-filtered) could neither show nor stop it. It is now reported
+  as a conflict naming the owning project, with the fix in the hint (`devproxy down <name>`
+  releases the name globally, or rename the route in this file). Routes registered by this
+  project and manual `up` routes (no source) behave as before.
 
 - **The redirected-environment guard now also covers `trust --orca` and real NSS writes,
   and the definition of "sandbox" gained a config dimension.** `trust --orca` used to patch

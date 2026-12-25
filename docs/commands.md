@@ -34,7 +34,7 @@ devproxy up                       # project mode: apply every declaration in dev
 | Option | Description |
 |---|---|
 | `<name>` | Route name, a single label `[a-z0-9-]`. Omit it for project mode |
-| `--port N` | Explicit port (allocated automatically by default); an out-of-range value is a usage error, e.g. `devproxy: invalid port 99999: must be between 1 and 65535`; fails outright if it is already in use |
+| `--port N` | Explicit port (allocated automatically by default); an out-of-range value is a usage error, e.g. `devproxy: invalid port 99999: must be between 1 and 65535`; fails outright if it is already in use — the error then names the holder (`port 18180 is already in use (held by pid 4242: uvicorn wcode.main:app)`) |
 | `--ready-timeout S` | Ready timeout in seconds (defaults to `ready_timeout` in `config.toml`) |
 | `--health-check PATH` | HTTP health check path (e.g. `/health`) or URL: the route becomes ready only after the app answers with 2xx |
 | `--daemon` | *[single-route mode]* Start the app under a detached supervisor and return once the route is registered and the port answers. The app's output goes to its route log (`devproxy logs <name>`); the supervisor's own messages go to `<state_dir>/supervisors/<name>.log`. The app keeps running after the shell exits; `devproxy down <name>` stops both. Project mode rejects `--daemon` |
@@ -45,6 +45,7 @@ devproxy up                       # project mode: apply every declaration in dev
 - Everything after `--` is passed to the child process **verbatim**; devproxy does not parse it (so the app's own `--port` is not stolen).
 - Project mode is **idempotent**: run it again and apps that are already running are skipped, while **dead apps are recreated**.
 - The port may differ each time (automatic allocation); the domain does not change.
+- **A route name that belongs to another project is a conflict, not a skip.** The route table is machine-wide, so a name registered from a *different* `devproxy.toml` is a different app that happens to share the name. devproxy never borrows it: `ls` and `down` filter by source, so a borrowed route would be an app this project can neither see nor stop. The conflict names the owning project, and the fix is `devproxy down <name>` (which releases the name globally) or a different name in this file.
 - See [Project-level configuration](project-config.md).
 
 ## expose
@@ -101,11 +102,14 @@ List every registered route (including reachability). The two names are equivale
 ```bash
 devproxy ls
 devproxy ps
+devproxy ls --all    # every route on this machine, not only this project's
 ```
 
 - **Sorted ascending by app name** — the route table is a set, so the output is stable and predictable (independent of registration order). An empty route table prints `(no routes)`.
 - The columns are `NAME`, `DOMAIN`, `PORT`, `MODE`, `PID`, `STATUS`. **PID** is the process devproxy started for an `up` route; a pid that no longer belongs to the app (the process exited, or the system reused the number) is shown as `12345 (dead)` rather than as if it were running. `expose` routes have no managed process, so their cell is `-`.
 - **Inside a project**, only routes registered from that `devproxy.toml` are listed (the same `source` rule `down` and `prune` apply); anything else on the machine is summarized in one line below the table (`N other route(s) ... hidden`) instead of being silently dropped. Outside a project, every route is listed.
+- **`--all` (`-a`) lifts that filter**: every route on the machine is listed, and a `PROJECT` column says which `devproxy.toml` registered each one (`(manual)` for routes started with `devproxy up`). Without that column the mixed table could not be read — two projects may well declare the same route name. The home directory is shortened to `~` to keep the column narrow.
+- **Ports this project wants but cannot get are named below the table.** The route table says what devproxy registered; the OS says who is actually listening. When a port this project declares (or has registered) is held by a process outside this project's app tree, `ls` prints the port, the route that wanted it, and the holder's pid and command line — plus which project registered it, when the holder is another project's app. That is the answer to "who took my port?", which a bare `port N is already in use` never gave. Ports nobody holds are not mentioned.
 
 ## logs
 

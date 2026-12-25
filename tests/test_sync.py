@@ -754,6 +754,133 @@ def test_plan_skips_expose_route_without_pid(tmp_path):
     assert not plan.create_expose
 
 
+# -- A route registered by another project is not ours ------------------------
+
+
+def test_plan_conflicts_when_the_name_belongs_to_another_project(tmp_path):
+    """路由表是全机共享的：同名路由若由别的 devproxy.toml 注册，那是另一个应用。
+
+    本项目不能"借用"它——借用会让 up 报 "already up to date"，而本项目既
+    看不到（ls 按 source 过滤）、也停不掉（down 按 source 过滤）。必须报冲突。
+    """
+    import os
+
+    project = _project(tmp_path, UP_TOML)
+    other = Route(
+        name="web",
+        domain="web.test",
+        port=45671,
+        mode="up",
+        upstream="127.0.0.1:45671",
+        command=["npm", "run", "dev"],
+        pid=os.getpid(),
+        source="/projects/other/devproxy.toml",
+    )
+    plan = build_sync_plan(project, [other])
+    assert not plan.skip, "another project's route must not be borrowed"
+    assert not plan.create_up, "must not start a second app on the same name"
+    assert plan.conflict
+    assert "another project" in plan.conflict[0][2]
+    assert "/projects/other/devproxy.toml" in plan.conflict[0][2]
+
+
+def test_plan_conflicts_on_the_name_even_when_the_declaration_matches(tmp_path):
+    """即使声明完全一致（同一命令、同一端口），名字归别人就不是本项目的路由。"""
+    project = _project(tmp_path, UP_TOML)
+    other = Route(
+        name="web",
+        domain="web.test",
+        port=45671,
+        mode="up",
+        upstream="127.0.0.1:45671",
+        command=["npm", "run", "dev"],
+        source="/projects/other/devproxy.toml",
+    )
+    plan = build_sync_plan(project, [other])
+    assert plan.conflict
+    assert not plan.skip
+
+
+def test_plan_conflicts_when_the_other_projects_route_is_dead(tmp_path):
+    """别的项目的记录虽然进程已死，名字仍归它——本项目不能顺手接管。"""
+    project = _project(tmp_path, UP_TOML)
+    dead = Route(
+        name="web",
+        domain="web.test",
+        port=45671,
+        mode="up",
+        upstream="127.0.0.1:45671",
+        command=["npm", "run", "dev"],
+        pid=999_999_999,
+        source="/projects/other/devproxy.toml",
+    )
+    plan = build_sync_plan(project, [dead])
+    assert plan.conflict
+    assert not plan.create_up
+
+
+def test_plan_skips_its_own_route(tmp_path):
+    """本项目自己注册的路由照旧 skip（source 相同）。"""
+    import os
+
+    project = _project(tmp_path, UP_TOML)
+    mine = Route(
+        name="web",
+        domain="web.test",
+        port=45671,
+        mode="up",
+        upstream="127.0.0.1:45671",
+        command=["npm", "run", "dev"],
+        pid=os.getpid(),
+        source=str(project.path),
+    )
+    plan = build_sync_plan(project, [mine])
+    assert plan.skip and plan.skip[0][0].name == "web"
+    assert not plan.conflict
+
+
+def test_plan_still_skips_a_manual_route_with_the_same_name(tmp_path):
+    """手动 up 的路由没有 source：它不属于任何项目，照旧按声明比对。"""
+    import os
+
+    project = _project(tmp_path, UP_TOML)
+    manual = Route(
+        name="web",
+        domain="web.test",
+        port=45671,
+        mode="up",
+        upstream="127.0.0.1:45671",
+        command=["npm", "run", "dev"],
+        pid=os.getpid(),
+    )
+    plan = build_sync_plan(project, [manual])
+    assert plan.skip and plan.skip[0][0].name == "web"
+    assert not plan.conflict
+
+
+def test_conflict_hint_names_the_other_project(ctx, env, project_dir, monkeypatch):
+    """冲突提示要能落地：告诉用户先 down 掉那条路由。"""
+    (project_dir / "devproxy.toml").write_text(UP_TOML)
+    store = ctx[2]
+    store.mutate(
+        lambda t: t.upsert(
+            Route(
+                name="web",
+                domain="web.test",
+                port=45671,
+                mode="up",
+                upstream="127.0.0.1:45671",
+                command=["npm", "run", "dev"],
+                source="/projects/other/devproxy.toml",
+            )
+        )
+    )
+    res = CliRunner().invoke(app, ["up"])
+    assert res.exit_code == 1, res.output  # conflicts -> failure
+    assert "another project" in res.output
+    assert "devproxy down web" in res.output, "the hint must say how to resolve it"
+
+
 SIBLING_TOML = """
 [[routes]]
 name = "api"

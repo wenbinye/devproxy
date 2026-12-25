@@ -9,6 +9,19 @@
   于是所有遍历信任库目录的工具都会在这份文件上失败。跑 `devproxy trust`：它会按名字
   认出这份残留、核对指纹后删除（update-ca-certificates 会顺带清掉失效的符号链接）。
   验证：`ls /usr/local/share/ca-certificates/` 里不再有 `caddy-local.crt`。
+- **`up` 报 "port 18180 is already in use (held by pid 4242: uvicorn wcode.main:app)"**：
+  该端口上已经有别的进程在监听 —— 通常是另一个项目（或同一项目的另一个 worktree）还在跑。
+  报错里点名了占用者的 pid 与命令行；`devproxy ls` 的路由表下方也会以表格列出同样的端口。
+  停掉占用者（或换个端口）再跑 `up`。
+- **`up` 报 "the name is already registered by another project (/path/to/other/devproxy.toml)"**：
+  路由表是全机共享的，这个路由名由**另一个** `devproxy.toml` 注册 —— 是另一个恰好用了同名的
+  应用。devproxy 绝不借用别的项目的路由。跑 `devproxy down <name>` 可全局释放这个名字
+  （同时会停掉那个应用），或在本文件里换名字。
+- **`devproxy ls` 显示 "Ports wanted by this project but held by another process"**：
+  本项目想要的端口被本项目应用树之外的进程占着。表格会列出该端口、想要它的路由、占用者的
+  pid 与命令行，以及占用者由哪个项目注册（手工启动的进程则标 "not started by devproxy"）。
+  这正是"我的端口被谁占了"的答案 —— 光看路由表答不了：被 devproxy 之外的进程占着的端口，
+  根本不在路由表里。
 - **`devproxy up` 报 "restarted web ... sibling port changed (DEVPROXY_API_PORT: 49435 -> 51717)"**：
   兄弟路由重启后换了端口，那个应用还握着旧的 —— devproxy 已经用新端口把它重启了
   （它此前正指着一个死端口）。这行只是告诉你发生了什么，不需要手工处理。

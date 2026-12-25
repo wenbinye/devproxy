@@ -10,6 +10,22 @@
   directory fails on it. Run `devproxy trust`: it recognizes the leftover by name, checks
   its fingerprint, and removes it (update-ca-certificates drops the stale symlink with
   it). Verify: `ls /usr/local/share/ca-certificates/` no longer lists `caddy-local.crt`.
+- **`up` reports "port 18180 is already in use (held by pid 4242: uvicorn wcode.main:app)"**:
+  another process already listens on that port -- usually another project (or another
+  worktree of the same project) that is still running. The error names the holder's pid and
+  command line; `devproxy ls` lists the same ports in a table below the route list. Stop the
+  holder (or use a different port), then run `up` again.
+- **`up` reports "the name is already registered by another project (/path/to/other/devproxy.toml)"**:
+  the route table is machine-wide, and this route name was registered from a *different*
+  `devproxy.toml` -- a different app that happens to share the name. devproxy never borrows
+  another project's route. Run `devproxy down <name>` to release the name globally (it also
+  stops that app), or rename the route in this file.
+- **`devproxy ls` shows "Ports wanted by this project but held by another process"**:
+  the ports this project wants are taken by processes outside its own app tree. The table
+  names the port, the route that wanted it, the holder's pid and command line, and the
+  project that registered the holder (or "not started by devproxy" for a hand-started
+  process). It is the answer to "who took my port?" -- the route table alone cannot give
+  it, because a port held by a process devproxy did not start is not in the table at all.
 - **`devproxy up` reports "restarted web ... sibling port changed (DEVPROXY_API_PORT: 49435 -> 51717)"**:
   a sibling route was restarted on another port, and the app still held the old one -- so
   devproxy restarted it with the new port (it was pointing at a dead port). Nothing to do;

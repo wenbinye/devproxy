@@ -56,6 +56,37 @@
   而不是装作它还在跑 —— 与工具其它地方用的是同一套身份校验（`proc_start`）。
   `expose` 路由没有托管进程，该格显示 `-`。
 
+- **`devproxy ls` 点名占着端口的进程**：路由表记录的是 devproxy 注册了什么，操作系统
+  才知道谁真的在监听。当本项目声明（或已注册）的端口被本项目应用树之外的进程占着时，
+  `ls` 会列出该端口、想要它的路由，以及占用者的 pid 与命令行；若占用者是另一个项目的
+  应用，还会注明是哪个项目注册的：
+
+  ```
+  (no routes)
+
+  Ports wanted by this project but held by another process (starting the route will fail):
+  ┌───────┬───────────┬─────────┬────────────────────────┬───────────────────────┐
+  │ PORT  │ WANTED BY │ PID     │ HOLDER                 │ OWNER                 │
+  │ 18180 │ my-probe  │ 2725303 │ uvicorn wcode.main:app │ project: /other/devproxy.toml │
+  └───────┴───────────┴─────────┴────────────────────────┴───────────────────────┘
+  ```
+
+  这正是"我的端口被谁占了"的答案 —— 光一句 `port N is already in use` 从来不回答它，
+  而单看路由表也答不了：被手工启动的进程占着的端口，根本就不在路由表里。探测是只读
+  且尽力而为的（Linux 读 `/proc`，macOS 用 `lsof`）；查不到占用者时宁可不报，也不给
+  错误的答案。
+
+- **"端口被占用"的报错会点名占用者**：`devproxy up --port 18180` 现在失败时报
+  `port 18180 is already in use (held by pid 4242: uvicorn wcode.main:app)`，
+  而不是一个光秃秃的端口号，省得读者自己再去跑 `ss` 查。
+
+- **`devproxy ls --all`（`-a`）列出本机全部路由。** 在项目目录里 `ls` 只显示由该
+  `devproxy.toml` 注册的路由（与 `down` / `prune` 同一 `source` 规则），其余汇总成
+  `N other route(s) ... hidden`；`--all` 解除这层过滤，全部列出。此时表格混着多个
+  项目，因此多一列 `PROJECT` 标明每条路由由哪个 `devproxy.toml` 注册（`devproxy up`
+  手动起的显示 `(manual)`）—— 没有这一列这张表没法读，两个项目很可能声明了同一个
+  路由名。home 目录缩写为 `~`，以免这一列把表格撑得太宽。`ps` 同样支持。
+
 ### 变更
 
 - **`devproxy ls` 不再打印 `UPSTREAM` 列**：它恒为 `127.0.0.1:<端口>`，也就是紧挨着
@@ -65,6 +96,13 @@
   由本项目 `devproxy.toml` 注册的路由，别的项目的同名路由不再冒充本项目，本目录手动
   `up` 的路由也不会被错误归属；不属于本项目的路由在表格下方汇总一行
   （`N other route(s) ... hidden`），不再悄悄消失。项目目录之外仍列出全部路由。
+
+- **项目模式 `devproxy up` 不再借用别的项目注册的同名路由。** 过去 `up` 只按名字匹配
+  已注册路由，于是由**另一个** `devproxy.toml` 注册的同名路由会被报成
+  `skipped -- already up to date (port N)` —— 而按 source 过滤的 `ls` / `down` 既看不到
+  也停不掉它。现在改为报冲突，并指出是哪个项目占着这个名字，修复方式写在提示里
+  （`devproxy down <name>` 全局释放这个名字，或在本文件里换名字）。本项目自己注册的
+  路由、以及手动 `up` 的路由（无 source）行为不变。
 
 - **`trust` 的隔离守卫覆盖 `--orca` 与真实 NSS 写入，且「沙箱」判定增加 config 维度。**
   `trust --orca` 过去在守卫之前就改写真实 `~/.local/bin/orca-ide-app`；现在补丁挪到

@@ -37,6 +37,7 @@ from devproxy.gateway.health import probe as probe_health
 from devproxy.gateway.names import domain_for
 from devproxy.gateway.names import port_env_name
 from devproxy.gateway.names import validate_name
+from devproxy.gateway.portowner import port_owner
 from devproxy.gateway.routes import Route
 from devproxy.gateway.routes import RouteTable
 from devproxy.gateway.routes import RouteTableError
@@ -240,6 +241,22 @@ def reachable(port: int, timeout: float = 0.5) -> bool:
             return True
     except OSError:
         return False
+
+
+def _port_in_use_message(port: int) -> str:
+    """Why the port could not be used -- and who is using it.
+
+    "port 18180 is already in use" sends the reader off to hunt with `ss`.
+    The holder's pid and command line are one lookup away, so name them
+    here: the usual cause is another project (or another worktree of the
+    same project) already running on that port.
+    """
+    message = f"port {port} is already in use"
+    owner = port_owner(port)
+    if owner is None:
+        return message
+    detail = owner.command or "?"
+    return f"{message} (held by pid {owner.pid}: {detail})"
 
 
 def _config_hosts_contains(config: object, domain: str) -> bool:
@@ -718,7 +735,7 @@ class UpRunner:
         # here is what reliably answers "is another service really holding
         # it".
         if reachable(explicit, timeout=0.2):
-            raise UpError(f"port {explicit} is already in use")
+            raise UpError(_port_in_use_message(explicit))
         return explicit
 
     def _spawn(self, req: UpRequest, port: int, child: _ChildHandle) -> subprocess.Popen:

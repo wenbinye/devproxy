@@ -13,6 +13,7 @@ from devproxy.core.caddy_env import CaddyEnvArchiveError
 from devproxy.core.config import Config
 from devproxy.core.config import ConfigError
 from devproxy.core.paths import Paths
+from devproxy.gateway.portowner import PortOwner
 from devproxy.gateway.routes import Route
 from devproxy.gateway.routes import RouteTableError
 from devproxy.gateway.store import RouteStore
@@ -257,7 +258,8 @@ def test_ls_sorts_routes_by_name(env, monkeypatch):
 
 
 def _seed_routes_with_source(state_dir: Path, routes: list[dict]) -> None:
-    """Seed routes.json with optional `source` fields (the project that registered each route)."""
+    """Seed routes.json with optional `source` and `pid` fields (the project
+    that registered each route, and the process it started)."""
     state_dir.mkdir(parents=True, exist_ok=True)
     (state_dir / "routes.json").write_text(
         json.dumps(
@@ -272,6 +274,7 @@ def _seed_routes_with_source(state_dir: Path, routes: list[dict]) -> None:
                         "mode": r.get("mode", "up"),
                         "upstream": f"127.0.0.1:{r['port']}",
                         **({"source": r["source"]} if r.get("source") else {}),
+                        **({"pid": r["pid"]} if r.get("pid") else {}),
                     }
                     for r in routes
                 ],
@@ -325,6 +328,172 @@ def test_ls_outside_a_project_still_lists_every_route(env, monkeypatch):
     assert res.exit_code == 0, res.output
     assert "42101" in res.output and "42102" in res.output
     assert "other route(s)" not in res.output
+
+
+def test_ls_reports_a_port_held_by_a_foreign_process(env, monkeypatch, tmp_path):
+    """端口被别的进程占着时，ls 必须点名占用者（pid + 命令行）。
+
+    这是 "port N is already in use" 之外最需要的信息：谁占的。
+    """
+    project = tmp_path / "proj"
+    project.mkdir(parents=True)
+    (project / "devproxy.toml").write_text(
+        '[[routes]]\nname = "api"\ncommand = ["true"]\nport = 42180\n', encoding="utf-8"
+    )
+    monkeypatch.chdir(project)
+    _patch_ctx(monkeypatch, env)
+    monkeypatch.setattr(
+        "devproxy.gateway.portconflicts.port_owners",
+        lambda ports: {42180: PortOwner(pid=4242, command="uvicorn wcode.main:app")},
+    )
+    monkeypatch.setattr("devproxy.gateway.portconflicts.process_parents", lambda: {})
+    res = CliRunner().invoke(app, ["ls"])
+    assert res.exit_code == 0, res.output
+    assert "42180" in res.output, "the wanted port must be named"
+    assert "4242" in res.output, "the holder's pid must be shown"
+    assert "uvicorn wcode.main:app" in res.output, "the holder's command must be shown"
+    assert "not started by devproxy" in res.output, "an unregistered holder must be labeled"
+
+
+def test_ls_reports_which_project_holds_the_port(env, monkeypatch, tmp_path):
+    """占用者是另一个项目的 app 时，要说清是哪个项目占的。"""
+    project = tmp_path / "proj"
+    project.mkdir(parents=True)
+    (project / "devproxy.toml").write_text(
+        '[[routes]]\nname = "api"\ncommand = ["true"]\nport = 42180\n', encoding="utf-8"
+    )
+    monkeypatch.chdir(project)
+    _patch_ctx(monkeypatch, env)
+    _seed_routes_with_source(
+        env / "state",
+        [
+            {
+                "name": "web",
+                "port": 42180,
+                "pid": 4200,
+                "source": "/projects/other/devproxy.toml",
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        "devproxy.gateway.portconflicts.port_owners",
+        lambda ports: {42180: PortOwner(pid=4242, command="uvicorn wcode.main:app")},
+    )
+    # 4242 is a child of the other project's app pid -> it belongs to it
+    monkeypatch.setattr(
+        "devproxy.gateway.portconflicts.process_parents",
+        lambda: {4200: 1, 4242: 4200},
+    )
+    res = CliRunner().invoke(app, ["ls"])
+    assert res.exit_code == 0, res.output
+    assert "/projects/other/devproxy.toml" in res.output, "the owning project must be named"
+    assert "project:" in res.output, "the owner column must be labeled"
+
+
+def test_ls_says_nothing_about_ports_nobody_holds(env, monkeypatch, tmp_path):
+    """没有冲突时不要多嘴（表格下方的提示段不该出现）。"""
+    project = tmp_path / "proj"
+    project.mkdir(parents=True)
+    (project / "devproxy.toml").write_text(
+        '[[routes]]\nname = "api"\ncommand = ["true"]\nport = 42180\n', encoding="utf-8"
+    )
+    monkeypatch.chdir(project)
+    _patch_ctx(monkeypatch, env)
+    monkeypatch.setattr("devproxy.gateway.portconflicts.port_owners", lambda ports: {})
+    monkeypatch.setattr("devproxy.gateway.portconflicts.process_parents", lambda: {})
+    res = CliRunner().invoke(app, ["ls"])
+    assert res.exit_code == 0, res.output
+    assert "held by another process" not in res.output
+
+
+def test_ls_all_lists_every_route_and_names_the_project(env, monkeypatch, tmp_path):
+    """项目内 ls --all 解除 source 过滤：全机路由都列出，并标注归属项目。
+
+    默认视图按项目过滤（与 down/prune 同规则）；--all 是用户显式要看全机，
+    此时表格里必须说清每条路由是谁的，否则这张表没法读。
+    """
+    project = tmp_path / "proj"
+    project.mkdir(parents=True)
+    (project / "devproxy.toml").write_text(
+        '[[routes]]\nname = "web"\ncommand = ["true"]\n', encoding="utf-8"
+    )
+    monkeypatch.chdir(project)
+    _patch_ctx(monkeypatch, env)
+    my_source = str(project / "devproxy.toml")
+    _seed_routes_with_source(
+        env / "state",
+        [
+            {"name": "web", "port": 42101, "source": my_source},
+            {"name": "web", "port": 42102, "source": "/projects/a/devproxy.toml"},
+            {"name": "db", "port": 42103},  # manual `up`, no source
+        ],
+    )
+    res = CliRunner().invoke(app, ["ls", "--all"])
+    assert res.exit_code == 0, res.output
+    assert "42101" in res.output and "42102" in res.output and "42103" in res.output
+    assert "PROJECT" in res.output, "--all must say which project each route belongs to"
+    assert "/projects/a/devproxy.toml" in res.output
+    assert "(manual)" in res.output, "a manual route must be labeled as such"
+    assert "other route(s)" not in res.output, "nothing is hidden with --all"
+
+
+def test_ls_short_a_flag_equals_all(env, monkeypatch, tmp_path):
+    """-a 与 --all 等价（短选项）。"""
+    project = tmp_path / "proj"
+    project.mkdir(parents=True)
+    (project / "devproxy.toml").write_text(
+        '[[routes]]\nname = "web"\ncommand = ["true"]\n', encoding="utf-8"
+    )
+    monkeypatch.chdir(project)
+    _patch_ctx(monkeypatch, env)
+    _seed_routes_with_source(
+        env / "state",
+        [
+            {"name": "web", "port": 42101, "source": str(project / "devproxy.toml")},
+            {"name": "db", "port": 42102, "source": "/projects/a/devproxy.toml"},
+        ],
+    )
+    res = CliRunner().invoke(app, ["ls", "-a"])
+    assert res.exit_code == 0, res.output
+    assert "42101" in res.output and "42102" in res.output
+
+
+def test_ls_all_works_outside_a_project_too(env, monkeypatch):
+    """项目外 --all 同样可用（行为与默认相同，但多 PROJECT 列）。"""
+    _patch_ctx(monkeypatch, env)
+    _seed_routes_with_source(
+        env / "state",
+        [
+            {"name": "web", "port": 42101, "source": "/projects/a/devproxy.toml"},
+            {"name": "db", "port": 42102},
+        ],
+    )
+    res = CliRunner().invoke(app, ["ls", "--all"])
+    assert res.exit_code == 0, res.output
+    assert "42101" in res.output and "42102" in res.output
+    assert "PROJECT" in res.output
+    assert "(manual)" in res.output
+
+
+def test_ps_all_is_the_same_flag(env, monkeypatch, tmp_path):
+    """ps 是 ls 的别名，--all 同样有效。"""
+    project = tmp_path / "proj"
+    project.mkdir(parents=True)
+    (project / "devproxy.toml").write_text(
+        '[[routes]]\nname = "web"\ncommand = ["true"]\n', encoding="utf-8"
+    )
+    monkeypatch.chdir(project)
+    _patch_ctx(monkeypatch, env)
+    _seed_routes_with_source(
+        env / "state",
+        [
+            {"name": "web", "port": 42101, "source": str(project / "devproxy.toml")},
+            {"name": "db", "port": 42102, "source": "/projects/a/devproxy.toml"},
+        ],
+    )
+    res = CliRunner().invoke(app, ["ps", "--all"])
+    assert res.exit_code == 0, res.output
+    assert "42101" in res.output and "42102" in res.output
 
 
 def test_config_shows_effective_config(env, monkeypatch):
